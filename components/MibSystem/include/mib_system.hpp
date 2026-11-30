@@ -6,6 +6,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include "arbiter.hpp"
 #include "arbitration_server.hpp"
@@ -261,6 +262,17 @@ private:
   /// \note Runs on the leg task, every Actuator::kTickPeriod.
   void run_leg_step();
 
+  /// Read one MCP266's main battery voltage every mib::config::battery_read_interval, round
+  /// robin over the controllers, while no leg moves.
+  /// \note Runs on the leg task (run_leg_step()), which owns the CAN bus's SDO traffic.
+  void read_battery();
+
+  /// Publish /base/battery_state: the lowest voltage of the controllers whose last read was
+  /// answered within mib::config::battery_stale_after. Nothing while there is none, so ROS sees
+  /// the topic go quiet rather than a stale voltage.
+  /// \note Runs on the publication task.
+  void publish_battery_state();
+
   /// Handle a push-assist handle force command.
   void handle_push_assist_force(const rammp::HandleForce &force);
 
@@ -394,4 +406,18 @@ private:
   std::chrono::steady_clock::time_point leg_next_wake_{};    ///< Leg task only.
   std::chrono::steady_clock::time_point leg_last_refresh_{}; ///< Leg task only.
   size_t leg_refresh_index_{0};                              ///< Leg task only.
+  /// One controller's last main-battery reading (read_battery()).
+  struct BatteryReading {
+    float volts{0.0f};
+    rammp::Time stamp{};                               ///< When it was read (ROS time).
+    std::chrono::steady_clock::time_point read_at{};   ///< When it was read; epoch = never.
+    std::chrono::steady_clock::time_point failed_at{}; ///< Last unanswered read; epoch = never.
+    bool answering{false}; ///< The last read succeeded; only such a reading is published.
+  };
+  std::vector<BatteryReading> battery_readings_; ///< One per controller; battery_mutex_.
+  mutable std::mutex battery_mutex_;             ///< Leg task writes, publication task reads.
+  std::chrono::steady_clock::time_point battery_last_read_{}; ///< Leg task only.
+  size_t battery_read_index_{0};                              ///< Leg task only.
+  std::unique_ptr<espp::Publisher<rammp::BatteryState>>
+      battery_publisher_; ///< /base/battery_state.
 };

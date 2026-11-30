@@ -171,6 +171,19 @@ public:
   };
   std::optional<ControllerAccess> controller_access(uint8_t node_id);
 
+  /// @brief How many MCP266 controllers are on the bus: one per node id in MIBconfig.hpp's
+  /// actuators. Only valid after init_actuators().
+  size_t controller_count() const { return controllers_.size(); }
+
+  /// @brief Read one controller's main battery voltage (Basicmicro command 24, object
+  /// 0x2018: an SDO upload, so it reaches controllers whose legs are not commissioned too).
+  /// Takes the controller's mutex. Costs mib::config::can_sdo_timeout if it is silent.
+  /// @param index The controller, 0..controller_count() - 1.
+  /// @param node_id Out: its CANopen node id, for logging.
+  /// @param volts Out: volts, valid only on success.
+  /// @return True if the controller answered.
+  bool read_main_battery_voltage(size_t index, uint8_t &node_id, float &volts);
+
   /// @brief Diagnostics: ask every node id 1..127 for its device type (0x1000,
   /// SDO upload only) and return the ones that answer. About 127 x timeout.
   std::vector<std::pair<uint8_t, uint32_t>> scan_bus(std::chrono::milliseconds timeout);

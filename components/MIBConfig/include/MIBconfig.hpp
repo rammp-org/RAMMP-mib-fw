@@ -246,6 +246,20 @@ inline constexpr auto can_heartbeat_timeout = std::chrono::milliseconds{500};
 /// A moving leg's count comes from its move ticks instead.
 inline constexpr auto leg_position_refresh = std::chrono::milliseconds{250};
 
+/// @brief How often the leg task reads one MCP266's main battery voltage (Basicmicro command
+/// 24, object 0x2018) for /base/battery_state, round robin over the controllers. Skipped while
+/// any leg moves: a silent controller holds the leg task for can_sdo_timeout, two move ticks.
+inline constexpr auto battery_read_interval = std::chrono::milliseconds{1000};
+
+/// @brief A controller whose voltage read got no answer is not asked again for this long, so a
+/// silent one costs the leg task can_sdo_timeout (and CanopenClient an error log) only this often.
+/// Its reading stops being published at once.
+inline constexpr auto battery_retry_after = std::chrono::seconds{30};
+
+/// @brief A reading older than this is not published: /base/battery_state goes quiet rather than
+/// repeat it. Longer than any leg move (homing allows 60 s), during which reads are skipped.
+inline constexpr auto battery_stale_after = std::chrono::seconds{90};
+
 /// @brief The legs whose joint is positioned by a linear actuator (an EHA) on one channel of
 /// a Basicmicro MCP266. This chair has no powered casters (no node 1 on its bus).
 enum class Leg : std::uint8_t {
