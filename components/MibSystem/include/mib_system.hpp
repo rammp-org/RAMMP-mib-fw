@@ -413,6 +413,7 @@ private:
     std::chrono::steady_clock::time_point read_at{};   ///< When it was read; epoch = never.
     std::chrono::steady_clock::time_point failed_at{}; ///< Last unanswered read; epoch = never.
     bool answering{false}; ///< The last read succeeded; only such a reading is published.
+    bool tried{false};     ///< A read has been tried; for logging a first failure.
   };
   std::vector<BatteryReading> battery_readings_; ///< One per controller; battery_mutex_.
   mutable std::mutex battery_mutex_;             ///< Leg task writes, publication task reads.
