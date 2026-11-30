@@ -1123,11 +1123,14 @@ void MibSystem::read_battery() {
   float volts = 0.0f;
   const bool ok = mib_.read_main_battery_voltage(index, node_id, volts);
   bool was_answering;
+  bool was_tried;
   {
     std::lock_guard<std::mutex> lock(battery_mutex_);
     auto &reading = battery_readings_[index];
     was_answering = reading.answering;
+    was_tried = reading.tried;
     reading.answering = ok;
+    reading.tried = true;
     if (ok) {
       reading.volts = volts;
       reading.stamp = ros_time_now();
@@ -1139,7 +1142,7 @@ void MibSystem::read_battery() {
   }
   if (ok && !was_answering) {
     logger_.info("Battery: MCP266 node {} reads {:.1f} V", node_id, volts);
-  } else if (!ok && was_answering) {
+  } else if (!ok && (was_answering || !was_tried)) {
     logger_.warn("Battery: MCP266 node {} stopped answering the voltage read; retrying in {} s",
                  node_id, mib::config::battery_retry_after.count());
   }
