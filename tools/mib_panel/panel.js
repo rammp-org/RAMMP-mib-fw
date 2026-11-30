@@ -468,7 +468,7 @@ $('drDisable').onclick = async () => { padRelease(); try { await link.drive(fals
 $('drProfile').onchange = async () => { if (status && status.state === 'DRIVE_ENABLED') { try { await link.drive(true, +$('drProfile').value); } catch (e) { toast(e.message, 'err'); } } };
 // The MIB's drive profiles (MIBconfig.hpp). The trajectory planner scales the normalized stick
 // by the active profile's maxima, so the pad gain is a stick deflection, not a speed.
-const PROFILE_MAX = [{ v: 0.35, w: 1.0 }, { v: 0.75, w: 2.0 }, { v: 1.0, w: 3.14159 }];
+const PROFILE_MAX = [{ v: 0.35, w: 1.0 }, { v: 0.75, w: 1.0 }, { v: 1.0, w: 3.14159 }];
 function renderPadScale() {
   const g = +$('padGain').value, p = status ? status.profile : +$('drProfile').value, m = PROFILE_MAX[p] || PROFILE_MAX[1];
   $('padGainV').textContent = Math.round(g * 100) + ' %';
