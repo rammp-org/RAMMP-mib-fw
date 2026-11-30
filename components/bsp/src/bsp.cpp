@@ -361,6 +361,17 @@ std::optional<MIB::ControllerAccess> MIB::controller_access(uint8_t node_id) {
   return ControllerAccess{.client = controller.client.get(), .mutex = &controller.mutex};
 }
 
+bool MIB::read_main_battery_voltage(size_t index, uint8_t &node_id, float &volts) {
+  if (index >= controllers_.size()) {
+    return false;
+  }
+  Controller &controller = *controllers_[index];
+  node_id = controller.node_id;
+  std::lock_guard<std::mutex> lock(controller.mutex);
+  std::error_code ec;
+  return controller.mcp->read_main_battery_voltage(volts, ec);
+}
+
 std::vector<std::pair<uint8_t, uint32_t>> MIB::scan_bus(std::chrono::milliseconds timeout) {
   return scan_bus(1, 127, timeout);
 }
