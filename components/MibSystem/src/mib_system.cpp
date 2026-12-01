@@ -5,6 +5,7 @@
 #include <cmath>
 #include <ctime>
 #include <condition_variable>
+#include <limits>
 #include <mutex>
 #include <span>
 #include <string_view>
@@ -25,10 +26,10 @@ using namespace std::chrono_literals;
 namespace {
 /// Fixed writers: MibStatus, Diagnostics, Motors, estop-core's EStop and SPDP.
 constexpr size_t kFixedWriters = 5;
-/// Reliable, so stateful, writers: /base/odom, /tf, and the ArbitrationServer's
-/// /base/control_status and three service replies. In the stateful and per-participant
-/// limits, not the stateless one.
-constexpr size_t kReliableWriters = 6;
+/// Reliable, so stateful, writers: /base/odom, /tf, /base/battery_state, and the
+/// ArbitrationServer's /base/control_status and three service replies. In the stateful and
+/// per-participant limits, not the stateless one.
+constexpr size_t kReliableWriters = 7;
 /// Reliable readers: the ArbitrationServer's three service requests. In the stateful and
 /// per-participant limits and the reader callbacks, not the stateless one.
 constexpr size_t kReliableReaders = 3;
@@ -183,6 +184,7 @@ void MibSystem::start() {
         publish_system_state();
         publish_seat_state();
         publish_diagnostics();
+        publish_battery_state();
         log_drive_status();
 
         std::unique_lock<std::mutex> lock(mutex);
@@ -393,6 +395,17 @@ bool MibSystem::initialize_pubsub() {
 
   if (!odometry_publisher_->is_valid() || !tf_publisher_->is_valid()) {
     logger_.error("Failed to create odometry publisher");
+    return false;
+  }
+
+  // RELIABLE, like /base/odom: a ROS 2 subscriber's default QoS is reliable.
+  battery_publisher_ = std::make_unique<espp::Publisher<rammp::BatteryState>>(
+      mib_.rtps_participant(),
+      espp::Publisher<rammp::BatteryState>::Config{.topic = rammp::kBaseBatteryState.name,
+                                                   .type_name = rammp::kBaseBatteryState.type,
+                                                   .reliability = Reliability::RELIABLE});
+  if (!battery_publisher_->is_valid()) {
+    logger_.error("Failed to create the battery state publisher");
     return false;
   }
 
@@ -927,6 +940,10 @@ void MibSystem::start_leg_task() {
     logger_.warn("Leg actuators unavailable: the CAN bus did not come up");
     return;
   }
+  {
+    std::lock_guard<std::mutex> lock(battery_mutex_);
+    battery_readings_.assign(mib_.controller_count(), BatteryReading{});
+  }
   leg_task_ = std::make_unique<espp::Task>(espp::Task::Config{
       .callback = [this](std::mutex &mutex, std::condition_variable &condition_variable) -> bool {
         run_leg_step();
@@ -979,6 +996,112 @@ void MibSystem::run_leg_step() {
       int32_t counts = 0;
       actuator.read_position(counts); // an SDO upload; skipped while the node is offline
     }
+  }
+
+  read_battery();
+}
+
+void MibSystem::read_battery() {
+  const auto now = std::chrono::steady_clock::now();
+  const size_t controllers = mib_.controller_count();
+  if (controllers == 0 || now - battery_last_read_ < mib::config::battery_read_interval) {
+    return;
+  }
+  // Not while a leg moves: a silent controller holds this task for can_sdo_timeout, two of
+  // the move's ticks. Its voltage also sags under the move.
+  for (size_t i = 0; i < mib::config::leg_count; i++) {
+    if (mib_.actuator(static_cast<mib::config::Leg>(i)).moving()) {
+      return;
+    }
+  }
+  battery_last_read_ = now;
+  const size_t index = battery_read_index_;
+  battery_read_index_ = (battery_read_index_ + 1) % controllers;
+  {
+    // A controller that did not answer is left alone for battery_retry_after: each try holds
+    // this task for can_sdo_timeout and CanopenClient logs the timeout.
+    std::lock_guard<std::mutex> lock(battery_mutex_);
+    const auto failed_at = battery_readings_[index].failed_at;
+    if (failed_at != std::chrono::steady_clock::time_point{} &&
+        now - failed_at < mib::config::battery_retry_after) {
+      return;
+    }
+  }
+
+  uint8_t node_id = 0;
+  float volts = 0.0f;
+  const bool ok = mib_.read_main_battery_voltage(index, node_id, volts);
+  bool was_answering;
+  bool was_tried;
+  {
+    std::lock_guard<std::mutex> lock(battery_mutex_);
+    auto &reading = battery_readings_[index];
+    was_answering = reading.answering;
+    was_tried = reading.tried;
+    reading.answering = ok;
+    reading.tried = true;
+    if (ok) {
+      reading.volts = volts;
+      reading.stamp = ros_time_now();
+      reading.read_at = now;
+      reading.failed_at = {};
+    } else {
+      reading.failed_at = now;
+    }
+  }
+  if (ok && !was_answering) {
+    logger_.info("Battery: MCP266 node {} reads {:.1f} V", node_id, volts);
+  } else if (!ok && (was_answering || !was_tried)) {
+    logger_.warn("Battery: MCP266 node {} stopped answering the voltage read; retrying in {} s",
+                 node_id, mib::config::battery_retry_after.count());
+  }
+}
+
+void MibSystem::publish_battery_state() {
+  const auto now = std::chrono::steady_clock::now();
+  BatteryReading chosen{};
+  {
+    std::lock_guard<std::mutex> lock(battery_mutex_);
+    const BatteryReading *lowest = nullptr;
+    // The controllers share the battery; the lowest fresh reading is the conservative one
+    // (wiring drop only lowers what a controller sees).
+    for (const auto &reading : battery_readings_) {
+      if (!reading.answering || now - reading.read_at >= mib::config::battery_stale_after) {
+        continue;
+      }
+      if (lowest == nullptr || reading.volts < lowest->volts) {
+        lowest = &reading;
+      }
+    }
+    if (lowest == nullptr) {
+      return;
+    }
+    chosen = *lowest;
+  }
+
+  // Only the voltage is measured: sensor_msgs/BatteryState wants NaN for every other float
+  // and UNKNOWN for the enums.
+  constexpr float kNotMeasured = std::numeric_limits<float>::quiet_NaN();
+  rammp::BatteryState battery{
+      .header = {.stamp = chosen.stamp, .frame_id = ""},
+      .voltage = chosen.volts,
+      .temperature = kNotMeasured,
+      .current = kNotMeasured,
+      .charge = kNotMeasured,
+      .capacity = kNotMeasured,
+      .design_capacity = kNotMeasured,
+      .percentage = kNotMeasured,
+      .power_supply_status = rammp::kPowerSupplyStatusUnknown,
+      .power_supply_health = rammp::kPowerSupplyHealthUnknown,
+      .power_supply_technology = rammp::kPowerSupplyTechnologyUnknown,
+      .present = true,
+      .cell_voltage = {},
+      .cell_temperature = {},
+      .location = "base",
+      .serial_number = "",
+  };
+  if (!battery_publisher_->publish(battery)) {
+    logger_.warn("Failed to publish battery state");
   }
 }
 

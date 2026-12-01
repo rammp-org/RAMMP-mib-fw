@@ -1,0 +1,232 @@
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxESP-ROM:esp32p4-eco2-20240710
+Build:Jul 10 2024
+rst:0x1 (POWERON),boot:0x30f (SPI_FAST_FLASH_BOOT)
+SPI mode:DIO, clock div:1
+load:0x4ff33ce0,len:0x1524
+load:0x4ff28ed0,len:0xf58
+load:0x4ff2bbd0,len:0x3628
+entry 0x4ff28eda
+I (25) boot: ESP-IDF v6.1 2nd stage bootloader
+I (26) boot: compile time Nov 30 2026 16:50:36
+I (26) boot: Multicore bootloader
+I (27) boot: chip revision: v1.3
+I (28) boot: efuse block revision: v0.3
+I (32) boot.esp32p4: SPI Speed      : 80MHz
+I (36) boot.esp32p4: SPI Mode       : DIO
+I (40) boot.esp32p4: SPI Flash Size : 16MB
+I (43) boot: Enabling RNG early entropy source...
+I (48) boot: Partition Table:
+I (51) boot: ## Label            Usage          Type ST Offset   Length
+I (57) boot:  0 nvs              WiFi data        01 02 00009000 00006000
+I (63) boot:  1 otadata          OTA data         01 00 0000f000 00002000
+I (70) boot:  2 ota_0            OTA app          00 10 00020000 00300000
+I (76) boot:  3 ota_1            OTA app          00 11 00320000 00300000
+I (84) boot: End of partition table
+I (87) boot: No factory image, trying OTA 0
+I (90) esp_image: segment 0: paddr=00020020 vaddr=48110020 size=30b00h (199424) map
+I (132) esp_image: segment 1: paddr=00050b28 vaddr=30100000 size=000b4h (   180) load
+I (134) esp_image: segment 2: paddr=00050be4 vaddr=4ff00000 size=0f434h ( 62516) load
+I (149) esp_image: segment 3: paddr=00060020 vaddr=48000020 size=10aa60h (1092192) map
+I (331) esp_image: segment 4: paddr=0016aa88 vaddr=4ff0f434 size=050fch ( 20732) load
+I (337) esp_image: segment 5: paddr=0016fb8c vaddr=4ff14580 size=04c9ch ( 19612) load
+I (347) boot: Loaded app from partition at offset 0x20000
+I (373) boot: Set actual ota_seq=1 in otadata[0]
+I (373) boot: Disabling RNG early entropy source...
+I (384) hex_psram: vendor id    : 0x0d (AP)
+I (384) hex_psram: Latency      : 0x01 (Fixed)
+I (384) hex_psram: DriveStr.    : 0x00 (25 Ohm)
+I (385) hex_psram: dev id       : 0x03 (generation 4)
+I (390) hex_psram: density      : 0x07 (256 Mbit)
+I (394) hex_psram: good-die     : 0x06 (Pass)
+I (398) hex_psram: SRF          : 0x02 (Slow Refresh)
+I (403) hex_psram: BurstType    : 0x00 ( Wrap)
+I (407) hex_psram: BurstLen     : 0x03 (2048 Byte)
+I (411) hex_psram: BitMode      : 0x01 (X16 Mode)
+I (416) hex_psram: Readlatency  : 0x04 (14 cycles@Fixed)
+I (421) hex_psram: DriveStrength: 0x00 (1/1)
+I (425) MSPI Timing: Enter psram timing tuning
+I esp_psram: Found 32MB PSRAM device
+I esp_psram: Speed: 200MHz
+I (624) mmu_psram: .rodata xip on psram
+I (716) mmu_psram: .text xip on psram
+I (717) hex_psram: psram CS IO is dedicated
+I (717) cpu_start: Multicore app
+I (1662) esp_psram: SPI SRAM memory test OK
+I (1670) cpu_start: GPIO 38 and 37 are used as console UART I/O pins
+I (1670) cpu_start: Pro cpu start user code
+I (1670) cpu_start: cpu freq: 360000000 Hz
+I (1673) app_init: Application information:
+I (1676) app_init: Project name:     rammp_mib
+I (1681) app_init: App version:      84b8a63
+I (1685) app_init: Compile time:     Nov 30 2026 16:50:14
+I (1690) app_init: ELF file SHA256:  fe6253761...
+I (1694) app_init: ESP-IDF:          v6.1
+I (1698) efuse_init: Min chip rev:     v1.0
+I (1702) efuse_init: Max chip rev:     v1.99 
+I (1706) efuse_init: Chip rev:         v1.3
+I (1710) heap_init: Initializing. RAM available for dynamic allocation:
+I (1716) heap_init: At 4FF23B70 len 00017450 (93 KiB): RETENT_RAM
+I (1722) heap_init: At 4FF3AFC0 len 00004BF0 (18 KiB): RAM
+I (1727) heap_init: At 4FF40000 len 00060000 (384 KiB): RAM
+I (1733) heap_init: At 50108088 len 00007F78 (31 KiB): RTCRAM
+I (1738) heap_init: At 301000B4 len 00001F4C (7 KiB): SPM
+I (1743) esp_psram: Adding pool of 31424K of PSRAM memory to heap allocator
+I (1750) esp_psram: Adding pool of 21K of PSRAM memory gap generated due to end address alignment of irom to the heap allocator
+I (1761) esp_psram: Adding pool of 61K of PSRAM memory gap generated due to end address alignment of drom to the heap allocator
+I (1772) spi_flash: detected chip: gd
+I (1775) spi_flash: flash io: dio
+W (1779) spi_flash: Detected size(32768k) larger than the size in the binary image header(16384k). Using the size in the binary image header.
+I (1791) sleep_gpio: Configure to isolate all GPIO pins in sleep state
+I (1797) sleep_gpio: Enable automatic switching of GPIO sleep configuration
+I (1805) sleep_clock: System sleep clock ICG setting initialization
+I (1810) main_task: Started on CPU0
+I (1813) esp_psram: Reserving pool of 32K of internal memory for DMA/internal allocations
+I (1821) main_task: Calling app_main()
+[Arbiter/I][1.825]: Arbiter ready: mode=DISABLED, no owner
+I (1830) temperature_sensor: Range [-10C ~ 80C], error < 1C
+I (1840) TinyUSB: TinyUSB Driver installed on port 1
+[ServiceLink/I][1.841]: Service link up: WebUSB (J3) UART (USB-C) | fw rammp_mib 84b8a63
+[ServiceLink/I][1.842]: Control panel: https://rammp-org.github.io/RAMMP-mib-fw/ (Chrome or Edge: Connect, Web Serial, this USB-C port)
+[RAMMP_MIB/I][1.852]: System state: INIT - initializing MIB
+[Esp32P4Eth/I][1.858]: Initializing Ethernet (EMAC + IP101GRI RMII, DHCP server)
+I (2407) esp_eth.netif.netif_glue: e8:f6:0a:e0:bc:c4
+I (2408) esp_eth.netif.netif_glue: ethernet attached to netif
+I (4510) esp_netif_lwip: DHCP server started on interface ETH_DHCPS with IP: 192.168.4.1
+[MIB/I][4.512]: Ethernet got IP: 192.168.4.1
+[Bno055/I][5.213]: Initialized in mode 0x08
+[MIB/I][5.214]: CAN up: tx=17 rx=16 1000000 bit/s
+[MIB/I][5.215]: CAN heartbeat: node 127 every 100 ms; consumers time out after 500 ms
+[RAMMP_MIB/I][5.216]: IMU: heading=0.0 roll=0.0 pitch=0.0 deg gyro=(0.00, 0.00, 0.00) rad/s accel=(0.00, 0.00, 0.00) m/s^2 calib sys=0 gyr=0 acc=0 mag=0
+[MIB/I][5.223]: MR: using calibrated range [11000, 18500] from NVS
+[MIB/I][5.233]: ML: using calibrated range [24500, 31000] from NVS
+[NvsHandle/E][5.238]: The value is not initialized in NVS, key = 'LCarr_min'
+[NvsHandle/E][5.246]: The value is not initialized in NVS, key = 'RCarr_min'
+[MR/I][5.268]: MR: settings written and read back: window 10, position P/I/D 4096/0/0 MaxI 0 deadband 0, velocity P/I/D 65536/1701/0 QPPS 7143, clamp [11000, 18500], profile velocity 20000, heartbeat consumer 0x007F01F4; moves 800 counts/s, 1600 counts/s^2, lead 250 ms
+[ML/I][5.277]: ML: not commissioned: nothing is sent to its controller channel and moves are refused
+[LCarr/I][5.288]: LCarr: not commissioned: nothing is sent to its controller channel and moves are refused
+[RCarr/I][5.297]: RCarr: not commissioned: nothing is sent to its controller channel and moves are refused
+[MIB/I][5.308]: 1 of 1 commissioned leg actuators ready (4 legs configured)
+[RAMMP_MIB/I][5.317]: Battery: MCP266 node 3 reads 46.4 V
+[ServiceLink/I][5.318]: Service stream on tcp :5555 (panel over Ethernet: tools/mib_panel/eth_bridge.py)
+[RAMMP_MIB/I][5.330]: Waiting for Ethernet link...
+[RAMMP_MIB/I][5.336]: ESP32-P4-ETH init complete
+[RAMMP_MIB/I][5.341]: Board Ethernet status: connected=true
+[RAMMP_MIB/I][5.347]: Board IP: 192.168.4.1
+[MIB/I][5.352]: SNTP syncing to snorlax.local
+[RtpsParticipant/I][5.370]: Started (interface 192.168.4.1)
+[RAMMP_MIB/I][5.371]: Heap with RTPS up: internal 281 KB free (largest block 136 KB), PSRAM 31220 KB free
+[RtpsParticipant/I][5.373]: Added best-effort writer: topic='rt/estop' type='rammp_common_interfaces::msg::dds_::EStop_'
+[RtpsParticipant/I][5.384]: Added best-effort reader: topic='rt/estop' type='rammp_common_interfaces::msg::dds_::EStop_'
+[RAMMP_MIB/W][5.395]: E-stop: not watching the HMI (estop_watch_hmi = false); clearing the boot latch
+[RtpsParticipant/I][5.407]: Added best-effort reader: topic='rammp/push_assist/handle_force' type='rammp/msg/HandleForce'
+I (5417) estop: clear attempt started
+I (5421) estop: RELEASED
+[RtpsParticipant/I][5.418]: Added best-effort reader: topic='rt/rammp/joystick/xy_twist' type='rammp_peripheral_interfaces::msg::dds_::XYTwist_'
+[RtpsParticipant/I][5.438]: Added best-effort reader: topic='rammp/joystick/seat_command' type='rammp/msg/SeatCommand'
+[RtpsParticipant/I][5.448]: Added best-effort reader: topic='rt/rammp/drive_command' type='rammp_base_interfaces::msg::dds_::DriveCommand_'
+[RtpsParticipant/I][5.460]: Added best-effort reader: topic='rt/base/setpoint/twist' type='rammp_base_interfaces::msg::dds_::TwistSetpoint_'
+[RtpsParticipant/I][5.473]: Added best-effort writer: topic='rt/rammp/mib/status' type='rammp_base_interfaces::msg::dds_::MibStatus_'
+[RtpsParticipant/I][5.487]: Added best-effort writer: topic='rammp/mcb/diagnostics' type='rammp/msg/Diagnostics'
+[RtpsParticipant/I][5.498]: Added best-effort writer: topic='rammp/mib/motor_command/front_caster_left' type='rammp/msg/MotorCommand'
+[RtpsParticipant/I][5.510]: Added best-effort reader: topic='rammp/front_caster_left/motor_state' type='rammp/msg/MotorState'
+[RtpsParticipant/I][5.521]: Added best-effort writer: topic='rammp/mib/motor_tuning/front_caster_left' type='rammp/msg/MotorTuning'
+[RtpsParticipant/I][5.535]: Added best-effort writer: topic='rammp/mib/motor_command/front_caster_right' type='rammp/msg/MotorCommand'
+[RtpsParticipant/I][5.546]: Added best-effort reader: topic='rammp/front_caster_right/motor_state' type='rammp/msg/MotorState'
+[RtpsParticipant/I][5.559]: Added best-effort writer: topic='rammp/mib/motor_tuning/front_caster_right' type='rammp/msg/MotorTuning'
+[RtpsParticipant/I][5.571]: Added best-effort writer: topic='rammp/mib/motor_command/drive_left' type='rammp/msg/MotorCommand'
+[RtpsParticipant/I][5.582]: Added best-effort reader: topic='rammp/drive_left/motor_state' type='rammp/msg/MotorState'
+[RtpsParticipant/I][5.593]: Added best-effort writer: topic='rammp/mib/motor_tuning/drive_left' type='rammp/msg/MotorTuning'
+[RtpsParticipant/I][5.607]: Added best-effort writer: topic='rammp/mib/motor_command/drive_right' type='rammp/msg/MotorCommand'
+[RtpsParticipant/I][5.618]: Added best-effort reader: topic='rammp/drive_right/motor_state' type='rammp/msg/MotorState'
+[RtpsParticipant/I][5.629]: Added best-effort writer: topic='rammp/mib/motor_tuning/drive_right' type='rammp/msg/MotorTuning'
+[RtpsParticipant/I][5.640]: Added best-effort writer: topic='rammp/mib/motors' type='rammp/msg/Motors'
+[RtpsParticipant/I][5.651]: Added best-effort reader: topic='rammp/joystick/motor_jog' type='rammp/msg/MotorJog'
+[RtpsParticipant/I][5.664]: Added reliable writer: topic='rt/base/odom' type='nav_msgs::msg::dds_::Odometry_'
+[RtpsParticipant/I][5.671]: Added reliable writer: topic='rt/tf' type='tf2_msgs::msg::dds_::TFMessage_'
+[RtpsParticipant/I][5.682]: Added reliable writer: topic='rt/base/battery_state' type='sensor_msgs::msg::dds_::BatteryState_'
+[RtpsParticipant/I][5.694]: Added reliable writer: topic='rt/base/control_status' type='rammp_common_interfaces::msg::dds_::ControlStatus_'
+[RtpsParticipant/I][5.708]: Added service server: '/base/acquire_control' (rammp_common_interfaces::srv::dds_::AcquireControl)
+[RAMMP_MIB/I][5.719]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, 0.00) rad/s accel=(0.24, -0.01, 9.52) m/s^2 calib sys=0 gyr=0 acc=0 mag=0
+[RtpsParticipant/I][5.719]: Added service server: '/base/release_control' (rammp_common_interfaces::srv::dds_::ReleaseControl)
+[RtpsParticipant/I][5.744]: Added service server: '/base/revoke_control' (rammp_common_interfaces::srv::dds_::RevokeControl)
+[ArbitrationServer/I][5.757]: Serving /base/acquire_control, /base/release_control, /base/revoke_control and rt/base/control_status
+[RAMMP_MIB/I][5.779]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][6.227]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(-0.00, 0.00, 0.00) rad/s accel=(0.26, 0.00, 9.54) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][6.281]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][6.318]: Battery: MCP266 node 2 reads 46.8 V
+[RAMMP_MIB/I][6.735]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, 0.00) rad/s accel=(0.25, 0.00, 9.53) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][6.785]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][7.244]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, -0.00, -0.00) rad/s accel=(0.25, -0.01, 9.52) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][7.290]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][7.754]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, -0.00, 0.00) rad/s accel=(0.26, 0.00, 9.55) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][7.794]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][8.264]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, 0.00) rad/s accel=(0.23, 0.00, 9.51) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][8.298]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][8.769]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, 0.00) rad/s accel=(0.24, 0.00, 9.53) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][8.802]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][8.850]: Motor Drive L online
+[RAMMP_MIB/I][9.278]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, -0.00, 0.00) rad/s accel=(0.25, 0.00, 9.54) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][9.306]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][9.787]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, -0.00, 0.00) rad/s accel=(0.25, 0.00, 9.53) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][9.810]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][9.878]: Motor Drive R online
+[RAMMP_MIB/I][10.295]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, 0.00) rad/s accel=(0.24, 0.00, 9.49) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][10.315]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][10.805]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, -0.00) rad/s accel=(0.24, -0.02, 9.54) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][10.819]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][11.315]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, 0.00) rad/s accel=(0.23, -0.02, 9.51) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][11.323]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][11.820]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, 0.00) rad/s accel=(0.26, 0.00, 9.53) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][11.826]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][12.329]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][12.331]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, 0.00) rad/s accel=(0.26, 0.00, 9.51) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][12.833]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][12.838]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, 0.00) rad/s accel=(0.24, 0.00, 9.50) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][13.337]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][13.341]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, 0.00) rad/s accel=(0.25, 0.00, 9.52) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][13.841]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][13.847]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, 0.00) rad/s accel=(0.22, 0.00, 9.52) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][14.347]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][14.352]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, 0.00) rad/s accel=(0.25, -0.02, 9.52) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][14.852]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][14.861]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, 0.00) rad/s accel=(0.25, 0.01, 9.51) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][15.356]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][15.370]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, 0.00) rad/s accel=(0.26, 0.01, 9.53) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][15.861]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][15.879]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, 0.00) rad/s accel=(0.26, 0.00, 9.52) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][16.365]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][16.388]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, 0.00) rad/s accel=(0.24, 0.00, 9.53) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][16.870]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][16.889]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, 0.00) rad/s accel=(0.23, 0.00, 9.54) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][17.374]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][17.393]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, 0.00) rad/s accel=(0.24, 0.00, 9.50) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][17.878]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][17.902]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, 0.00) rad/s accel=(0.24, 0.00, 9.50) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][18.382]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][18.411]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(-0.00, 0.00, 0.00) rad/s accel=(0.26, 0.01, 9.51) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][18.888]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][18.920]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, 0.00) rad/s accel=(0.26, 0.00, 9.51) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][19.393]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][19.420]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, -0.00, 0.00) rad/s accel=(0.24, 0.00, 9.55) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][19.897]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][19.930]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, 0.00) rad/s accel=(0.25, 0.00, 9.56) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][20.402]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][20.434]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, 0.00) rad/s accel=(0.25, -0.01, 9.51) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][20.907]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][20.943]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, 0.00) rad/s accel=(0.28, -0.01, 9.52) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][21.412]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][21.452]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(-0.00, 0.00, 0.00) rad/s accel=(0.22, 0.00, 9.51) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][21.916]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][21.961]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, 0.00) rad/s accel=(0.23, 0.00, 9.51) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][22.420]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][22.461]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, 0.00) rad/s accel=(0.25, 0.00, 9.51) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][22.924]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][22.962]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, 0.00) rad/s accel=(0.24, 0.00, 9.51) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][23.428]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][23.465]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, -0.00, 0.00) rad/s accel=(0.24, -0.01, 9.55) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][23.933]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][23.974]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, 0.00, -0.00) rad/s accel=(0.25, 0.00, 9.56) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][24.437]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][24.483]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(0.00, -0.00, -0.00) rad/s accel=(0.26, 0.00, 9.55) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
+[RAMMP_MIB/I][24.941]: Drive status: state=IDLE joystick x=0 y=0 twist=0 motor left=0 rad/s right=0 rad/s
+[RAMMP_MIB/I][24.992]: IMU: heading=0.0 roll=1.5 pitch=0.0 deg gyro=(-0.00, 0.00, -0.00) rad/s accel=(0.25, 0.00, 9.50) m/s^2 calib sys=0 gyr=3 acc=0 mag=0
