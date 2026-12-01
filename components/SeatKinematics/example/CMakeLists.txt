@@ -4,9 +4,11 @@ cmake_minimum_required(VERSION 3.20)
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
-# add the component directories that we want to use
+# add the component directories that we want to use. MIBConfig needs the rammp-rtps
+# submodule's message headers (BatteryState constants).
 set(EXTRA_COMPONENT_DIRS
   "../../"
+  "../../../external/rammp-rtps/components"
 )
 
 set(
