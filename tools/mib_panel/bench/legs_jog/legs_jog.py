@@ -12,14 +12,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
-import newchair_leg as N  # noqa: E402  (connects to the MIB on import)
+import newchair_leg as N  # noqa: E402
 
 PANEL = os.path.abspath(os.path.join(HERE, "..", ".."))
 COOL_AMPS, COOL_S = 10.0, 3.0
 
 link_lock = threading.Lock()
-_request = N.L.request
-N.L.request = lambda *a, **k: _locked(_request, *a, **k)
+_request = N.link().request
+N.link().request = lambda *a, **k: _locked(_request, *a, **k)
 
 
 def _locked(fn, *a, **k):

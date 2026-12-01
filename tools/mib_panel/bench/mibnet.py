@@ -13,21 +13,34 @@ class Link:
             bind = probe.getsockname()[0]; probe.close()
         self.s = socket.socket(); self.s.bind((bind, 0)); self.s.settimeout(3); self.s.connect((host, port)); self.buf = b""
     def frames(self, timeout=2.0):
-        end = time.time() + timeout
-        while time.time() < end:
-            try:
-                d = self.s.recv(65536)
-                if not d: break
-                self.buf += d
-            except socket.timeout:
-                pass
-            while True:
-                i = self.buf.find(b"\x54\x4f")
-                if i < 0 or len(self.buf) < i + 9: break
-                magic, ver, mod, typ, n = struct.unpack("<HBBBI", self.buf[i:i+9])
-                if len(self.buf) < i + 9 + n + 4: break
-                payload = self.buf[i+9:i+9+n]; self.buf = self.buf[i+9+n+4:]
-                yield mod, typ, payload
+        end = time.monotonic() + timeout
+        previous_timeout = self.s.gettimeout()
+        try:
+            while time.monotonic() < end:
+                if len(self.buf) >= 9:
+                    magic, ver, mod, typ, n = struct.unpack("<HBBBI", self.buf[:9])
+                    if magic != 0x4F54 or ver not in (0x10, 0x11):
+                        raise ValueError("invalid service-link header")
+                    length = 9 + n + 4
+                    if len(self.buf) >= length:
+                        packet, self.buf = self.buf[:length], self.buf[length:]
+                        if zlib.crc32(packet[:-4]) != int.from_bytes(packet[-4:], "little"):
+                            raise ValueError("invalid service-link CRC")
+                        yield mod, typ, packet[9:-4]
+                        continue
+                remaining = end - time.monotonic()
+                if remaining <= 0:
+                    break
+                self.s.settimeout(remaining)
+                try:
+                    data = self.s.recv(65536)
+                except socket.timeout:
+                    break
+                if not data:
+                    break
+                self.buf += data
+        finally:
+            self.s.settimeout(previous_timeout)
     def request(self, typ, payload=b"", want=None, timeout=3.0, mod=MIB):
         self.s.sendall(frame(mod, typ, payload))
         for m, t, p in self.frames(timeout):
