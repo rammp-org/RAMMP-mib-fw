@@ -9,6 +9,7 @@ sources=("$here/main.cpp" "$component"/src/*.cpp)
 out="$(mktemp -d)"
 c++ -std=c++20 -Wall -Wextra -Wshadow -Werror \
   -I "$component/include" -I "$component/test" -I "$component/../MIBConfig/include" \
-  -I "$here/stubs" \
+  -I "$here/stubs" -I "$component/../BatteryGauge/include" \
+  -I "$component/../../external/rammp-rtps/components/rammp_rtps_messages/include" \
   "${sources[@]}" -o "$out/seat_kinematics_host_test"
 "$out/seat_kinematics_host_test"

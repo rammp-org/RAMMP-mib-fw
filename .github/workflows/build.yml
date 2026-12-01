@@ -63,6 +63,9 @@ jobs:
     steps:
     - name: Checkout repo
       uses: actions/checkout@v7
+      with:
+        # MIBconfig.hpp includes the rammp-rtps BatteryState constants.
+        submodules: recursive
 
     - name: SeatKinematics host checks
       run: components/SeatKinematics/test/host/run.sh
