@@ -114,6 +114,7 @@ td .ax-btn { padding: 5px 8px; font-size: 10px; }
         <option value="serial">Web Serial (USB-C)</option>
         <option value="usb">WebUSB (J3 header)</option>
         <option value="sim">Simulated MIB</option>
+        <option value="sim-seat">Simulated MIB · commissioned seat</option>
       </select>
       <input class="ax-input" id="ethTarget" value="192.168.4.1" title="The MIB's address" style="width:130px">
       <input class="ax-input" id="ethBridge" value="ws://localhost:8765" title="eth_bridge.py's address" style="width:180px">
@@ -256,6 +257,16 @@ td .ax-btn { padding: 5px 8px; font-size: 10px; }
 
   <!-- ============================================================ SEAT -->
   <section class="tab" id="tab-seat">
+    <div class="ax-panel">
+      <h2>Level seat elevation</h2>
+      <div>Measured elevation <strong id="seatHeight">Unavailable</strong></div>
+      <div class="row"><label for="seatHeightTarget">Absolute target (mm)</label>
+        <input class="ax-input" type="number" id="seatHeightTarget" min="0" max="250" step="any" style="width:90px" disabled>
+        <button class="ax-btn primary" id="seatHeightMove" disabled>Move level</button>
+      </div>
+      <div class="ax-cap" id="seatHeightState"></div>
+      <div role="status" id="seatHeightResult"></div>
+    </div>
     <div class="ax-panel" style="margin:0 0 8px">
       <h2>Leg actuators and poses</h2>
       <div class="ax-cap">The MCP266 leg actuators the MIB drives over CAN, in encoder counts. A pose is one count per leg from the MIB poses in <code>config/poses.json</code>; <b>Go to Home</b> sends each leg of the Home pose its count. The MIB moves one leg to a count at a time, and accepts that only when IDLE with the e-stop clear. Each leg's <b>range</b> is its calibrated travel in counts, set on the <b>Calibration</b> tab.</div>
@@ -272,9 +283,9 @@ td .ax-btn { padding: 5px 8px; font-size: 10px; }
         <div class="row" style="margin-top:6px"><button class="ax-btn" id="poseFromCurrent" disabled title="Copy every leg's current position into this pose">Set from current (all legs)</button><button class="ax-btn" id="poseReset" title="Drop this browser's edits and go back to the numbers in panel.js">Reset to panel.js</button></div>
       </div>
     </div>
-    <div class="warnbox" style="margin:0 0 8px"><b>Seat axes below are a placeholder on the MIB:</b> seat commands are accepted and reported back, but nothing maps them onto the leg actuators yet (DriveController::set_seat_target).</div>
+    <div class="warnbox" style="margin:0 0 8px">The remaining seat axis controls send placeholder targets.</div>
     <div class="ax-grid seatgrid" id="seatGrid"></div>
-    <div class="ax-panel chart-wrap"><h2>Seat targets</h2><div class="ax-cap">Seat position the MIB reports for each axis.</div><div class="chart" id="cSeat"></div></div>
+    <div class="ax-panel chart-wrap"><h2>Seat targets</h2><div class="ax-cap">Reported values for the remaining seat axes.</div><div class="chart" id="cSeat"></div></div>
   </section>
 
   <!-- ============================================================ CALIBRATION -->

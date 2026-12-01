@@ -106,6 +106,9 @@ function setConnected(on, label) {
   for (const id of ['resetBtn', 'estopBtn', 'clearBtn', 'tuApply', 'tuLoad', 'tdHold', 'tdRev', 'stRun', 'atStart', 'drEnable', 'drDisable', 'csvBtn']) $(id).disabled = !on;
   if (typeof fwRefresh === 'function') fwRefresh();
   $('transport').disabled = on; $('ethTarget').disabled = on; $('ethBridge').disabled = on;
+  seatStatusTime = -Infinity;
+  $('seatHeightResult').textContent = '';
+  renderSeatHeight();
   document.querySelectorAll('#seatGrid button').forEach(b => { b.disabled = !on; });
   document.querySelectorAll('#poseButtons button, #poseFromCurrent, #legTable button').forEach(b => { b.disabled = !on; });
 }
@@ -123,7 +126,7 @@ function makeTransport(kind, previous) {
   if (kind === 'eth') return new WsTransport($('ethBridge').value.trim(), $('ethTarget').value.trim());
   if (kind === 'serial') return new SerialTransport(previous ? previous.lastPort : undefined);
   if (kind === 'usb') return new UsbTransport(previous ? previous.lastDevice : undefined);
-  return new SimTransport();
+  return new SimTransport(kind === 'sim-seat' || previous?.seatFixture);
 }
 async function openLink(t) {
   try {
@@ -154,10 +157,19 @@ if (navigator.usb) navigator.usb.addEventListener('connect', e => { if (!link &&
 
 function startPolling(ms) {
   clearInterval(pollTimer);
+  const pollingLink = link;
   let inflight = false;
   pollTimer = setInterval(async () => {
+    renderSeatHeight();
     if (!link || inflight || fw.busy) return; inflight = true;
-    try { status = await link.status(); renderStatus(); } catch (e) { /* a missed poll is shown by the age of the data */ }
+    try {
+      const reply = await pollingLink.status();
+      if (link === pollingLink) {
+        status = reply;
+        seatStatusTime = performance.now();
+        renderStatus();
+      }
+    } catch (e) { /* a missed poll is shown by the age of the data */ }
     inflight = false;
   }, ms);
 }
@@ -509,7 +521,48 @@ $('pad').addEventListener('pointermove', e => { if (padState.down) padMove(e); }
 ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => $('pad').addEventListener(ev, padRelease));
 
 // ---------------------------------------------------------------- seat tab
-$('seatGrid').innerHTML = SEAT_AXES.map(s => `<div class="ax-panel" data-seat="${s.id}">
+let seatStatusTime = -Infinity;
+let seatPending = null;
+function renderSeatHeight() {
+  const fresh = link && performance.now() - seatStatusTime <= 1500;
+  const measured = fresh && status?.seat_pose_valid === true && Number.isFinite(status.seat?.[2]);
+  const ready = measured && status.seat_elevation_ready === true && status.state === 'IDLE' && status.estop?.latched === false;
+  $('seatHeight').textContent = measured ? `${status.seat[2].toFixed(1)} mm` : 'Unavailable';
+  const note = $('seatHeightState');
+  if (!link) note.textContent = 'Disconnected';
+  else if (!fresh) note.textContent = 'Waiting for fresh seat status';
+  else if (!measured) note.textContent = 'Measured pose unavailable. Check leg feedback and configuration.';
+  else if (status.estop?.latched) note.textContent = 'Motion blocked by e-stop.';
+  else if (status.state !== 'IDLE') note.textContent = 'Level motion requires IDLE.';
+  else if (!ready) note.textContent = 'Level motion unavailable. Check leg commissioning, feedback and calibration.';
+  else note.textContent = 'Level motion ready. The MIB checks whether it can reach the target.';
+  $('seatHeightTarget').disabled = !ready || seatPending === link;
+  $('seatHeightMove').disabled = $('seatHeightTarget').disabled;
+  return ready;
+}
+$('seatHeightMove').onclick = async () => {
+  if (!renderSeatHeight() || seatPending === link) return;
+  const input = $('seatHeightTarget'), target = input.valueAsNumber;
+  const result = $('seatHeightResult');
+  if (!Number.isFinite(target) || !input.validity.valid) {
+    result.textContent = 'Enter an absolute elevation from 0 to 250 mm.';
+    return;
+  }
+  const current = link;
+  seatPending = current;
+  renderSeatHeight();
+  result.textContent = 'Sending target…';
+  try {
+    await current.seat(2, target);
+    if (link === current) result.textContent = `MIB accepted ${target} mm.`;
+  } catch (e) {
+    if (link === current) result.textContent = `Elevation request failed: ${e.message}`;
+  } finally {
+    if (seatPending === current) seatPending = null;
+    renderSeatHeight();
+  }
+};
+$('seatGrid').innerHTML = SEAT_AXES.filter(s => s.id !== 2).map(s => `<div class="ax-panel" data-seat="${s.id}">
   <h2>${s.label}</h2><div class="ax-cap">${s.min} to ${s.max} ${s.unit}, jog ${s.step} ${s.unit}</div>
   <div class="ax-value" data-rep>–<small>${s.unit}</small></div>
   <div class="row"><input class="ax-range" type="range" min="${s.min}" max="${s.max}" step="${s.step}" value="${Math.max(s.min, 0)}" data-slider></div>
@@ -524,6 +577,7 @@ for (const card of $('seatGrid').children) {
   card.querySelectorAll('[data-jog]').forEach(b => b.onclick = () => send(+tgt.value + s.step * +b.dataset.jog));
 }
 function renderSeatReported(s) {
+  renderSeatHeight();
   for (const card of $('seatGrid').children) { const i = +card.dataset.seat, el = card.querySelector('[data-rep]'); axSet(el, s.seat[i], { digits: 1 }); }
 }
 
@@ -745,7 +799,7 @@ const allCharts = [
   new LiveChart($('cDrVel'), [
     { ch: 'drive_left.vel', label: 'Drive L', color: c()[0] }, { ch: 'drive_left.cmd_vel', label: 'Drive L cmd', color: c()[0], dash: [6, 4] },
     { ch: 'drive_right.vel', label: 'Drive R', color: c()[1] }, { ch: 'drive_right.cmd_vel', label: 'Drive R cmd', color: c()[1], dash: [6, 4] }], 'Wheel speed, rad/s'),
-  new LiveChart($('cSeat'), SEAT_AXES.map((s, i) => ({ ch: 'seat.' + s.key, label: `${s.label}, ${s.unit}`, color: c()[i] })), 'Seat target, deg or mm', 30),
+  new LiveChart($('cSeat'), SEAT_AXES.filter(s => s.id !== 2).map((s, i) => ({ ch: 'seat.' + s.key, label: `${s.label}, ${s.unit}`, color: c()[i] })), 'Seat target, deg or mm', 30),
 ];
 const tuneCharts = [
   new LiveChart($('cTuVel'), [{ ch: () => `${tuSeg()}.vel`, label: 'Measured', color: c()[0] }, { ch: () => `${tuSeg()}.cmd_vel`, label: 'Command', color: c()[1], dash: [6, 4] }], 'Speed, rad/s'),

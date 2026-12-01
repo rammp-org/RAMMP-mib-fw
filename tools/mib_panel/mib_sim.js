@@ -12,7 +12,7 @@
 const SIM_FLASH = { version: 'sim-1.0', partition: 'ota_0', pending: false, previous: null };
 
 class SimMib {
-  constructor(out) {
+  constructor(out, seatFixture = false) {
     this.out = out; this.parser = new SfParser(false); this.t0 = performance.now();
     this.channels = [
       'mib.state', 'mib.estop', 'mib.profile', 'mib.stick_x', 'mib.stick_y', 'sensor.mib_chip_temp',
@@ -23,15 +23,27 @@ class SimMib {
     ];
     this.streaming = false; this.baud = 115200; this.state = 0; this.profile = 1; this.estop = { latched: true, clearing: false, cause: 'boot', releases: 0 };
     this.seat = [0, 0, 0, 0]; this.stick = { x: 0, y: 0, until: 0 }; this.hmi = { x: 0, y: 0 };
-    // Six leg actuators as the MIB reports them (MIBconfig.hpp order); the carriages are not homed.
-    // The legs as the MIB reports them (MIBconfig.hpp order); only MR is commissioned.
-    this.legs = [['MR', 14816, 10000, 18000], ['ML', 28500, 25000, 32000], ['LCarr', 0, 0, 20000], ['RCarr', 0, 0, 20000]].map(([name, pos, min, max], i) => ({ name, pos, target: null, min, max, commissioned: i === 0, ready: i === 0, online: true, cal: false }));
+    // The standard simulator keeps its partially commissioned leg configuration.
+    const legs = [['MR', 14816, 10000, 18000], ['ML', 28500, 25000, 32000], ['LCarr', 0, 0, 20000], ['RCarr', 0, 0, 20000]];
+    if (seatFixture) legs.push(['RC', 4000, 1000, 7000]);
+    this.legs = legs.map(([name, pos, min, max], i) => {
+      const commissioned = i === 0 || (seatFixture && ['ML', 'RC'].includes(name));
+      return { name, pos, target: null, min, max, commissioned, ready: commissioned, online: true, cal: false };
+    });
+    // Synthetic level fixture: all three encoders travel 40 counts/mm from a 100 mm reference.
+    this.liftLegs = this.legs.filter(l => ['ML', 'MR', 'RC'].includes(l.name)).map(leg => ({ leg, reference: leg.pos }));
     this.plan = { lin: 0, ang: 0 }; this.tuningReq = 0; this.cmdSeq = 0;
     this.axes = AXES.map(a => ({
       ...a, online: a.id >= 2, override: null, overrideUntil: 0, clearReq: 0, tuning: null, tuningUntil: 0, lastCmd: { state: 0, mode: 2, vel: 0, torque: 0 },
       board: { state: 0, mode: 0, fault: 'NONE', clearAck: 0, tuningAck: 0, lastCmdT: 0, kp: 0.6, ki: 3.0, pll: 8, pos: 0, w: 0, wMeas: 0, iq: 0, iqCmd: 0, integ: 0, ref: 0, temp: 28, holdPos: 0, cmd: null },
       reported: null, reportedT: -1,
     }));
+  }
+  liftStatus() {
+    const valid = this.liftLegs.length === 3 && this.liftLegs.every(({ leg }) => leg.online && Number.isFinite(leg.pos));
+    const ready = valid && this.state === 1 && !this.estop.latched && this.liftLegs.every(({ leg }) => leg.commissioned && leg.ready && !leg.cal);
+    const mm = valid ? 100 + this.liftLegs.reduce((sum, { leg, reference }) => sum + leg.pos - reference, 0) / 120 : null;
+    return { valid, ready, mm };
   }
   now() { return (performance.now() - this.t0) / 1000; }
   start() {
@@ -98,6 +110,17 @@ class SimMib {
         if (this.state !== 3) return this.err(f.type, 'drive is not enabled');
         this.stick = { x: Math.max(-1, Math.min(1, F(0))), y: Math.max(-1, Math.min(1, F(4))), until: now + 0.3 }; return;
       case MIBP.SEAT:
+        if (p.length !== 5 || p[0] > 3 || !Number.isFinite(F(1))) return this.err(f.type, 'invalid seat payload');
+        if (p[0] === 2) {
+          if (!this.liftStatus().ready) return this.err(f.type, 'level elevation unavailable: check feedback, commissioning, IDLE, e-stop and calibration');
+          const displacement = Math.round((F(1) - 100) * 40);
+          if (this.liftLegs.some(({ leg, reference }) => reference + displacement < leg.min || reference + displacement > leg.max)) {
+            return this.err(f.type, 'level target outside simulated leg travel');
+          }
+          for (const { leg, reference } of this.liftLegs) leg.target = reference + displacement;
+          this.levelMove = true;
+          return this.ok(f.type);
+        }
         if (this.state !== 1) return this.err(f.type, 'refused: seat moves only in IDLE');
         this.seat[p[0]] = F(1); this.log(`I RAMMP_MIB: Seat control command applied: axis=${p[0]} target=${F(1)} - placeholder`); return this.ok(f.type);
       case MIBP.LEG_MOVE: {
@@ -176,11 +199,13 @@ class SimMib {
     this.send(M_TM, TM.SCHEMA, cat(...parts));
   }
   statusJson() {
+    const lift = this.liftStatus();
     const now = this.now(), st = this.state === 1 && this.estop.latched ? 6 : this.state;
     return {
       state: MIB_STATE[st], profile: this.profile, ethernet: true, ip: '192.168.4.1', rtps: this.state !== 0,
       estop: { latched: this.estop.latched, clearing: this.estop.clearing, cause: this.estop.cause, releases: this.estop.releases },
-      panel_stick: now < this.stick.until, seat: this.seat,
+      panel_stick: now < this.stick.until, seat: this.seat.map((v, i) => i === 2 ? lift.mm : v),
+      seat_pose_valid: lift.valid, seat_elevation_ready: lift.ready,
       legs: this.legs.map(l => ({ name: l.name, pos: l.pos, pos_age_ms: 100, target: l.target, min: l.min, max: l.max, commissioned: l.commissioned, ready: l.ready, online: l.online, cal: l.cal, moving: l.target !== null, last_move: { outcome: 'NONE', target: 0, final: 0, reason: '' } })),
       axes: this.axes.map(a => {
         const s = a.reported, online = a.online && s && now - a.reportedT < 0.5;
@@ -236,6 +261,10 @@ class SimMib {
     // does. The boot latch has no hold and, with no HMI here, waits for the panel's clear.
     if ((this.state === 1 || this.state === 3 || this.state === 4 || this.state === 5) && this.estop.latched) { this.state = 6; this.estopHoldUntil = now + 3; }
     if (this.state === 6 && !this.estop.latched) this.state = 1;
+    if (this.levelMove) {
+      if (!this.liftStatus().ready) for (const { leg } of this.liftLegs) leg.target = null;
+      this.levelMove = this.liftLegs.some(({ leg }) => leg.target !== null);
+    }
     // The legs move at 800 counts/s toward the target, outside IDLE they stop where they are (the MIB disables the drive).
     for (const l of this.legs) { if (l.target === null) continue; if (this.state !== 1 || this.estop.latched) { l.target = null; continue; } const d = l.target - l.pos, s = Math.sign(d) * Math.min(Math.abs(d), 800 * dtAll); l.pos = Math.round(l.pos + s); if (l.pos === l.target) l.target = null; }
     if (this.state === 6 && this.estop.cause !== 'boot' && now >= this.estopHoldUntil && !this.estop.clearing) { this.estop.clearing = true; setTimeout(() => { this.estop.clearing = false; this.estop.latched = false; this.estop.releases++; }, 800); }
@@ -284,7 +313,7 @@ class SimMib {
     if (this.baud !== 115200 && this.now() - (this.lastRx || 0) > 3) this.baud = 115200;
     if (!this.streaming) return;
     const now = this.now(), st = (this.state === 1 && this.estop.latched) ? 6 : this.state, live = now < this.stick.until;
-    const v = [st, this.estop.latched ? 1 : 0, this.profile, live ? this.stick.x : 0, live ? this.stick.y : 0, 41 + Math.sin(now / 30), ...this.seat];
+    const v = [st, this.estop.latched ? 1 : 0, this.profile, live ? this.stick.x : 0, live ? this.stick.y : 0, 41 + Math.sin(now / 30), ...this.seat.map((v, i) => i === 2 ? this.liftStatus().mm ?? NaN : v)];
     for (const a of this.axes) {
       const s = a.reported, on = a.online && s && now - a.reportedT < 0.5;
       v.push(a.lastCmd.vel, a.lastCmd.torque, on ? s.vel : NaN, on ? s.pos : NaN, on ? s.iq : NaN, on ? s.torque : NaN, on ? s.vbus : NaN, on ? s.temp : NaN, on ? s.state : NaN, on ? 1 : 0);

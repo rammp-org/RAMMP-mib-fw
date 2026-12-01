@@ -86,9 +86,13 @@ environment deploys from `main` only).
   change (set it from the legs' current positions or type the counts) and the
   same button locks it again. The edit lives only on the page: **Export
   poses.json** downloads the file to replace `config/poses.json` with and
-  commit, which is what every panel shares. Below that, targets for
-  the four seat axes (rammp-rtps seat table), which the MIB accepts and reports
-  but does not yet map onto the legs.
+  commit, which is what every panel shares. The level elevation control displays the measured height in mm when
+  fresh status reports a valid pose. Enter an absolute target and click **Move level**.
+  The MIB checks reach and readiness and reports refusals in the Seat tab.
+  The remaining seat-axis controls send placeholder targets. To exercise a move
+  offline, select **Simulated MIB · commissioned seat**, connect, clear the
+  simulated e-stop and enter 110 mm. Its three lift legs use a synthetic linear
+  encoder model. The standard simulator exercises the unavailable case.
 - **Calibration**: each leg's **range**, the calibrated travel in encoder
   counts that the MIB clamps it to. **Lift clamp** sends `LEG_CALIBRATE`,
   the actuator's calibration mode, in which jogs may pass the current range;

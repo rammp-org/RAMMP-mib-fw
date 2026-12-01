@@ -175,9 +175,9 @@ class WsTransport {
 
 // In-page MIB (mib_sim.js): the same frames, no hardware.
 class SimTransport {
-  constructor() { this.kind = 'sim'; this.sim = null; this.onData = null; }
+  constructor(seatFixture = false) { this.seatFixture = seatFixture; this.kind = 'sim'; this.sim = null; this.onData = null; }
   async open() {
-    this.sim = new SimMib(bytes => this.onData && this.onData(bytes));
+    this.sim = new SimMib(bytes => this.onData && this.onData(bytes), this.seatFixture);
     this.sim.onReboot = () => this.close(); // the link drops, as it does on hardware
     this.sim.start();
   }
@@ -326,6 +326,8 @@ class MibLink {
     if (f.module === M_TM && f.type === TM.SCHEMA) return this.onSchema(f.payload);
     if (f.module === M_CON && f.type === 0x82) return this.h.onLog && this.h.onLog(this.dec.decode(f.payload));
     for (const w of [...this.waiters]) if (w.module === f.module && w.types.includes(f.type)) {
+      // MIB acknowledgements echo their request type; multiple controls can be active.
+      if (f.module === M_MIB && (f.type === MIBP.ERROR || f.type === MIBP.OK) && f.payload[0] !== w.type) continue;
       this.waiters.splice(this.waiters.indexOf(w), 1); clearTimeout(w.timer); return w.resolve(f);
     }
     if (f.module === M_MIB && f.type === MIBP.ERROR) {
@@ -349,7 +351,7 @@ class MibLink {
   async send(module, type, payload, force) { if (!this.open && !force) throw new Error('not connected'); await this.t.send(sfBuild(module, type, payload)); }
   request(module, type, payload, types, timeoutMs = 1500) {
     return new Promise(async (resolve, reject) => {
-      const w = { module, types, resolve, reject, timer: setTimeout(() => { this.waiters.splice(this.waiters.indexOf(w), 1); reject(new Error('no reply')); }, timeoutMs) };
+      const w = { module, type, types, resolve, reject, timer: setTimeout(() => { this.waiters.splice(this.waiters.indexOf(w), 1); reject(new Error('no reply')); }, timeoutMs) };
       this.waiters.push(w);
       try { await this.send(module, type, payload); } catch (e) { this.waiters.splice(this.waiters.indexOf(w), 1); clearTimeout(w.timer); reject(e); }
     });
