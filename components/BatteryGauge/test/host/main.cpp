@@ -69,11 +69,39 @@ void interpolation() {
   static_assert(battery_percent_at(kCurve, 45.0f) == 25.0f);
 }
 
+void floored_curve() {
+  std::printf("floored curve\n");
+  // kCurve with its bottom at 45 V, which read 25 % on it: 45 V -> 0, 50 V (50 %) ->
+  // (50 - 25) / 75 = 33.3 %, 52 V -> 100. Points at or below the floor are dropped.
+  constexpr size_t n = mib::battery_points_above(kCurve, 45.0f) + 1;
+  static_assert(n == 3);
+  constexpr auto floored = mib::battery_curve_floored<n>(kCurve, 45.0f);
+  static_assert(battery_curve_valid(floored));
+  CHECK(near(floored[0].volts, 45.0f) && near(floored[0].percent, 0.0f));
+  CHECK(near(floored[1].volts, 50.0f) && near(floored[1].percent, 100.0f / 3.0f));
+  CHECK(near(floored[2].volts, 52.0f) && near(floored[2].percent, 100.0f));
+  // The shape between is kept: halfway along the old 45..50 segment is halfway here too.
+  CHECK(near(battery_percent_at(floored, 47.5f), 50.0f / 3.0f));
+  CHECK(near(battery_percent_at(floored, 44.0f), 0.0f));
+  // A floor exactly on a point does not duplicate it.
+  constexpr size_t on_point = mib::battery_points_above(kCurve, 50.0f) + 1;
+  static_assert(on_point == 2);
+  constexpr auto from_50 = mib::battery_curve_floored<on_point>(kCurve, 50.0f);
+  static_assert(battery_curve_valid(from_50));
+  CHECK(near(battery_percent_at(from_50, 51.0f), 50.0f));
+  // A floor at or above full leaves nothing to interpolate: invalid, which MIBconfig's
+  // static_assert catches.
+  constexpr auto too_high = mib::battery_curve_floored<1>(kCurve, 52.0f);
+  static_assert(!battery_curve_valid(too_high));
+}
+
 void chair_curve() {
-  std::printf("chair curve (VISET 13S6P Li-ion)\n");
+  std::printf("chair curve (VISET 13S6P Li-ion, floor %.1f V)\n", mib::config::battery_empty_volts);
   const auto &curve = mib::config::battery_curve;
-  CHECK(near(battery_percent_at(curve, 39.0f), 0.0f));
-  CHECK(near(battery_percent_at(curve, 30.0f), 0.0f));
+  // The floor Alex chose reads 0 %, the charger's 54.6 V reads 100 %, clamped outside.
+  CHECK(near(curve.front().volts, mib::config::battery_empty_volts));
+  CHECK(near(battery_percent_at(curve, 46.5f), 0.0f));
+  CHECK(near(battery_percent_at(curve, 40.0f), 0.0f));
   CHECK(near(battery_percent_at(curve, 54.6f), 100.0f));
   CHECK(near(battery_percent_at(curve, 58.0f), 100.0f));
   // Never falls as the voltage rises, and stays in 0..100, across and past the range.
@@ -83,14 +111,24 @@ void chair_curve() {
     CHECK(p >= last && p >= 0.0f && p <= 100.0f);
     last = p;
   }
-  // What the chair has read at rest. 46.4 V (node 3, 2026-11-30): low, 10..20 %. 50.0 V
-  // (2026-12-01, after charging): 60..70 %. The curve is generic NMC, not this pack's own.
+  // The same shape as the cells' curve: every point above the floor maps linearly.
+  const auto &cells = mib::config::battery_cell_curve;
+  const float floor_percent = battery_percent_at(cells, mib::config::battery_empty_volts);
+  for (const auto &point : cells) {
+    if (point.volts > mib::config::battery_empty_volts) {
+      CHECK(near(battery_percent_at(curve, point.volts),
+                 (point.percent - floor_percent) / (100.0f - floor_percent) * 100.0f, 0.01f));
+    }
+  }
+  // What the chair has read at rest: 46.4 V and 46.8 V (2026-11-30, run down), 50.0 V
+  // (2026-12-01, after charging).
   const float low = battery_percent_at(curve, 46.4f);
+  const float run_down = battery_percent_at(curve, 46.8f);
   const float today = battery_percent_at(curve, 50.0f);
-  std::printf("  46.4 V -> %.1f %%, 46.8 V -> %.1f %%, 50.0 V -> %.1f %%\n", low,
-              battery_percent_at(curve, 46.8f), today);
-  CHECK(low > 10.0f && low < 20.0f);
-  CHECK(today > 60.0f && today < 70.0f);
+  std::printf("  46.4 V -> %.1f %%, 46.8 V -> %.1f %%, 50.0 V -> %.1f %%\n", low, run_down, today);
+  CHECK(near(low, 0.0f));
+  CHECK(run_down > 0.0f && run_down < 10.0f);
+  CHECK(today > 50.0f && today < 60.0f);
 }
 
 BatteryGauge::Clock::time_point at(std::chrono::seconds s) {
@@ -214,6 +252,7 @@ void gauge_window_limits() {
 int main() {
   curve_validity();
   interpolation();
+  floored_curve();
   chair_curve();
   gauge_empty_and_median();
   gauge_holds_while_driving();
