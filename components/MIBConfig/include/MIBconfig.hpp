@@ -606,10 +606,10 @@ inline constexpr ActuatorConfig actuators[leg_count] = {
      .incremental_encoder = true,
      .home_direction = -1,
      .home_count = 0},
-    // New-chair handoff candidate RC address, pending chair verification. No writes.
+    // Production caster address. Keep read-only until encoder and travel are verified.
     {.leg = Leg::REAR_CASTER,
      .name = "RC",
-     .node_id = 10,
+     .node_id = 1,
      .channel = 1,
      .commissioned = false,
      .min_counts = 0,
