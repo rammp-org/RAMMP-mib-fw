@@ -1150,10 +1150,10 @@ void MibSystem::read_battery() {
 
 void MibSystem::publish_battery_state() {
   const auto now = std::chrono::steady_clock::now();
-  const BatteryReading *lowest = nullptr;
   BatteryReading chosen{};
   {
     std::lock_guard<std::mutex> lock(battery_mutex_);
+    const BatteryReading *lowest = nullptr;
     // The controllers share the battery; the lowest fresh reading is the conservative one
     // (wiring drop only lowers what a controller sees).
     for (const auto &reading : battery_readings_) {
