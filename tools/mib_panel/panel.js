@@ -536,6 +536,13 @@ function renderSeatHeight() {
   else if (status.state !== 'IDLE') note.textContent = 'Level motion requires IDLE.';
   else if (!ready) note.textContent = 'Level motion unavailable. Check leg commissioning, feedback and calibration.';
   else note.textContent = 'Level motion ready. The MIB checks whether it can reach the target.';
+  if (fresh) {
+    switch (status?.seat_elevation_outcome) {
+      case 'moving': note.textContent = 'Moving to level elevation.'; break;
+      case 'arrived': note.textContent += ' Last elevation move arrived.'; break;
+      case 'stopped': note.textContent += ' Last elevation move stopped before arrival.'; break;
+    }
+  }
   $('seatHeightTarget').disabled = !ready || seatPending === link;
   $('seatHeightMove').disabled = $('seatHeightTarget').disabled;
   return ready;

@@ -218,6 +218,12 @@ public:
 
   /// The latest reading from any bus exchange, without one, and its age.
   std::optional<int32_t> current_position() const;
+  /// Encoder sample and freshness checked under one lock.
+  struct PositionSample {
+    int32_t counts;
+    std::chrono::steady_clock::time_point acquired;
+  };
+  std::optional<PositionSample> fresh_position(std::chrono::milliseconds max_age) const;
   std::chrono::milliseconds position_age() const;
 
   /// The last count this actuator was sent to, for layers that queue moves.

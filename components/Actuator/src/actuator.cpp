@@ -475,17 +475,19 @@ bool Actuator::read_position(int32_t &counts) {
   if (!check_online()) {
     return false;
   }
+  Clock::time_point acquired;
   std::error_code ec;
   bool ok;
   {
     std::lock_guard<std::mutex> lock(mcp_mutex_);
+    acquired = Clock::now();
     ok = read_position_locked(counts, ec);
   }
   note_result(ok, ec, "read_position");
   if (ok) {
     std::lock_guard<std::mutex> lock(state_mutex_);
     current_position_ = counts;
-    position_time_ = Clock::now();
+    position_time_ = acquired;
   }
   return ok;
 }
@@ -495,10 +497,12 @@ bool Actuator::read_position_median(int32_t &median, int32_t &spread) {
     return false;
   }
   std::array<int32_t, kMedianSamples> values{};
+  Clock::time_point acquired;
   std::error_code ec;
   bool ok = true;
   {
     std::lock_guard<std::mutex> lock(mcp_mutex_);
+    acquired = Clock::now();
     for (auto &value : values) {
       // One retry per sample: a single lost SDO should not fail a median.
       if (!read_position_locked(value, ec) && !read_position_locked(value, ec)) {
@@ -516,13 +520,21 @@ bool Actuator::read_position_median(int32_t &median, int32_t &spread) {
   spread = values.back() - values.front();
   std::lock_guard<std::mutex> lock(state_mutex_);
   current_position_ = median;
-  position_time_ = Clock::now();
+  position_time_ = acquired;
   return true;
 }
 
 std::optional<int32_t> Actuator::current_position() const {
   std::lock_guard<std::mutex> lock(state_mutex_);
   return current_position_;
+}
+
+std::optional<Actuator::PositionSample>
+Actuator::fresh_position(std::chrono::milliseconds max_age) const {
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  if (!online_ || !current_position_ || Clock::now() - position_time_ > max_age)
+    return std::nullopt;
+  return PositionSample{*current_position_, position_time_};
 }
 
 std::chrono::milliseconds Actuator::position_age() const {
@@ -571,17 +583,19 @@ bool Actuator::read_status(Status &status) {
   if (!check_online()) {
     return false;
   }
+  Clock::time_point acquired;
   std::error_code ec;
   bool ok;
   {
     std::lock_guard<std::mutex> lock(mcp_mutex_);
+    acquired = Clock::now();
     ok = read_status_locked(status, ec);
   }
   note_result(ok, ec, "read_status");
   if (ok) {
     std::lock_guard<std::mutex> lock(state_mutex_);
     current_position_ = status.count;
-    position_time_ = Clock::now();
+    position_time_ = acquired;
   }
   return ok;
 }
@@ -1052,6 +1066,10 @@ void Actuator::finish_locked(Outcome outcome, const char *reason) {
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
     if (result_.serial == serial) { // not replaced by a new move meanwhile
+      if (!released) {
+        result_.outcome = Outcome::FAILED;
+        std::snprintf(result_.reason, sizeof(result_.reason), "disable voltage not acknowledged");
+      }
       phase_ = Phase::RELEASED;     // a later tick reads PWM and current back
       released_at_ = Clock::now();
     }
@@ -1061,7 +1079,7 @@ void Actuator::finish_locked(Outcome outcome, const char *reason) {
     logger_.error("{}: release (disable voltage) not acknowledged after {} attempts: {}",
                   config_.name, kDisableAttempts, ec.message());
   }
-  if (outcome == Outcome::ARRIVED) {
+  if (r.outcome == Outcome::ARRIVED) {
     logger_.info("{}: arrived at {} (target {}, {:+} counts) in {:.2f} s, peak {:.0f} counts/s, "
                  "released {:.2f} s after the profile ended",
                  config_.name, r.final_count, r.target, r.final_count - r.target, r.elapsed_s,

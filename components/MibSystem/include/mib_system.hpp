@@ -20,6 +20,8 @@
 #include "messages.hpp"
 #include "rtps_pubsub.hpp"
 #include "service_link.hpp"
+#include "seat_leg_map.hpp"
+#include "seat_group_profile.hpp"
 #include "task.hpp"
 
 /// @brief Top-level MIB application: owns the system state machine and RTPS endpoints.
@@ -217,7 +219,17 @@ private:
   /// \param command The requested seat axis and target position.
   /// \note Runs on an RTPS receive thread - return quickly, do not block.
   /// \return False if the command was refused.
-  bool handle_seat_control_command(const rammp::SeatCommand &command);
+  bool handle_seat_control_command(const rammp::SeatCommand &command, std::string *reason = nullptr);
+  bool seat_motion_allowed() const;
+  bool legs_idle_for_elevation();
+  std::optional<std::array<mib::SeatAxisProfile, 3>> elevation_profile(
+      const std::array<int32_t, 3> &from, const std::array<int32_t, 3> &to);
+  std::optional<mib::SeatPose> measured_seat(
+      std::array<int32_t, 3> *counts = nullptr,
+      std::chrono::steady_clock::time_point *oldest = nullptr);
+  rammp::SeatState measured_seat_state(bool *valid = nullptr, bool *ready = nullptr);
+  void step_elevation();
+  void stop_elevation();
 
   /// Handle a drive enable or disable command.
   /// \param command The requested drive state and response profile.
@@ -334,7 +346,7 @@ private:
   void publish_motor_states();
 
   /// Advance wheel odometry and publish it to ROS 2 as /base/odom and the
-  /// odom -> base_link transform on /tf (REP-105).
+  /// planar transform on /tf, plus measured chassis TF in paired chair builds.
   /// \note Runs on the odometry task.
   void publish_odometry();
 
@@ -353,10 +365,18 @@ private:
   std::chrono::steady_clock::time_point estop_hold_until_{}; ///< End of the ESTOP hold; default = no hold (boot latch). State task only.
   std::chrono::steady_clock::time_point estop_last_clear_attempt_{}; ///< Last start_clear_attempt(). State task only.
   std::atomic<rammp::DriveProfile> drive_profile_{rammp::DriveProfile::NORMAL}; ///< Active drive profile.
-  rammp::SeatState seat_state_{};                ///< Placeholder for the current seat position.
-  mutable std::mutex seat_state_mutex_;        ///< Protects seat state across RTPS and publish tasks.
+  std::mutex leg_command_mutex_;  ///< Serializes manual commands and group admission.
+  std::atomic<bool> leg_task_ready_{false};
+  std::atomic<bool> elevation_reserved_{false};
+  std::atomic<mib::Actuator::Outcome> elevation_outcome_{mib::Actuator::Outcome::NONE};
+  std::optional<mib::SeatLegCounts> elevation_request_;
+  std::array<bool, 3> elevation_started_{};
+  bool elevation_stopping_{false};
+  std::chrono::steady_clock::time_point elevation_deadline_{};
+
   rammp::XYTwist latest_joystick_{};           ///< Most recent joystick sample for diagnostics.
   mutable std::mutex joystick_mutex_;          ///< Protects the latest joystick sample.
+  std::chrono::steady_clock::time_point last_seat_tf_{}; ///< Oldest encoder stamp last sent.
   mib::DiffDriveOdometry odometry_;            ///< Wheel odometry; used only on the odometry task.
   uint8_t status_sequence_{0};                 ///< Sequence number for MIB status samples.
   uint8_t motor_command_sequence_{0};          ///< Sequence number for motor command samples.

@@ -8,6 +8,7 @@
 #include "arbiter.hpp"
 #include "battery_gauge.hpp"
 #include "driver/gpio.h"
+#include "seat_model.hpp"
 #include "messages/battery_message.hpp"
 
 namespace mib::config {
@@ -410,14 +411,15 @@ inline constexpr std::size_t battery_median_window = 15;
 inline constexpr auto battery_rest_hold = std::chrono::minutes{10};
 
 /// @brief The legs whose joint is positioned by a linear actuator (an EHA) on one channel of
-/// a Basicmicro MCP266. This chair has no powered casters (no node 1 on its bus).
+/// a Basicmicro MCP266. Indices are part of the panel protocol.
 enum class Leg : std::uint8_t {
   MAIN_RIGHT = 0,
   MAIN_LEFT,
   LEFT_CARRIAGE,
   RIGHT_CARRIAGE,
+  REAR_CASTER,
 };
-inline constexpr std::size_t leg_count = 4;
+inline constexpr std::size_t leg_count = 5;
 
 /// @brief What the MIB writes to a leg's controller channel at boot (controller RAM only; its
 /// flash keeps Motion Studio's values, which return at the next power cycle). Raw controller
@@ -603,6 +605,25 @@ inline constexpr ActuatorConfig actuators[leg_count] = {
      .hardware_limits = true,
      .incremental_encoder = true,
      .home_direction = -1,
+     .home_count = 0},
+    // New-chair handoff candidate RC address, pending chair verification. No writes.
+    {.leg = Leg::REAR_CASTER,
+     .name = "RC",
+     .node_id = 10,
+     .channel = 1,
+     .commissioned = false,
+     .min_counts = 0,
+     .max_counts = 0,
+     .stroke_sign = 0,
+     .max_speed = 0,
+     .acceleration = 0,
+     .lead_ms = 0,
+     .tolerance = 0,
+     .jog_step = 0,
+     .tuning = untuned,
+     .hardware_limits = false,
+     .incremental_encoder = false,
+     .home_direction = 0,
      .home_count = 0},
 };
 

@@ -305,10 +305,15 @@ void MibSystem::handle_panel_frame(const espp::stream_frame::Frame &f,
       return;
     const rammp::SeatCommand command{.axis = static_cast<rammp::SeatAxis>(p[0]),
                                      .target = get_f32(p, 1)};
-    if (handle_seat_control_command(command))
+    std::string why;
+    if (p.size() != 5) {
+      reply_error(reply, f.type, "SEAT requires axis and target only");
+      return;
+    }
+    if (handle_seat_control_command(command, &why))
       reply_ok(reply, f.type);
     else
-      reply_error(reply, f.type, "refused: seat moves only in IDLE");
+      reply_error(reply, f.type, why);
     return;
   }
   case P::kLegMove: {
@@ -446,22 +451,20 @@ std::string MibSystem::status_json() {
     std::lock_guard<std::mutex> lock(joystick_mutex_);
     stick_live = now < panel_stick_until_;
   }
-  rammp::SeatState seat{};
-  {
-    std::lock_guard<std::mutex> lock(seat_state_mutex_);
-    seat = seat_state_;
-  }
+  bool seat_valid, elevation_ready;
+  const auto seat = measured_seat_state(&seat_valid, &elevation_ready);
 
-  std::string json =
-      fmt::format("{{\"state\":\"{}\",\"profile\":{},\"ethernet\":{},\"ip\":\"{}\",\"rtps\":{},"
-                  "\"estop\":{{\"latched\":{},\"clearing\":{},\"cause\":\"{}\",\"releases\":{}}},"
-                  "\"panel_stick\":{},\"seat\":[{:.2f},{:.2f},{:.2f},{:.2f}],\"axes\":[",
-                  state, static_cast<int>(drive_profile_.load()),
-                  mib_.ethernet_connected() ? "true" : "false", mib_.ethernet_ip_string(),
-                  endpoints_ready_.load() ? "true" : "false", latch.latched ? "true" : "false",
-                  latch.clear_attempt_running ? "true" : "false", json_escape(latch.cause),
-                  latch.releases, stick_live ? "true" : "false", fin(seat.front_back_tilt),
-                  fin(seat.lateral_tilt), fin(seat.elevation), fin(seat.translation));
+  std::string json = fmt::format(
+      "{{\"state\":\"{}\",\"profile\":{},\"ethernet\":{},\"ip\":\"{}\",\"rtps\":{},"
+      "\"estop\":{{\"latched\":{},\"clearing\":{},\"cause\":\"{}\",\"releases\":{}}},"
+      "\"panel_stick\":{},\"seat_pose_valid\":{},\"seat_elevation_ready\":{},"
+      "\"seat_elevation_outcome\":\"{}\",\"seat\":[{:.2f},{:.2f},{:.2f},{:.2f}],\"axes\":[",
+      state, static_cast<int>(drive_profile_.load()), mib_.ethernet_connected() ? "true" : "false",
+      mib_.ethernet_ip_string(), endpoints_ready_.load() ? "true" : "false",
+      latch.latched ? "true" : "false", latch.clear_attempt_running ? "true" : "false",
+      json_escape(latch.cause), latch.releases, stick_live ? "true" : "false", seat_valid,
+      elevation_ready, mib::to_string(elevation_outcome_.load()), fin(seat.front_back_tilt), fin(seat.lateral_tilt), fin(seat.elevation),
+      fin(seat.translation));
 
   // Each board's last MotorState (copied out of handle_motor_state()'s cache first, so the
   // two mutexes are never held together).
@@ -503,7 +506,7 @@ std::string MibSystem::status_json() {
     }
   }
   json += "],\"legs\":[";
-  if (mib_.actuators_ready()) {
+  if (leg_task_ready_) {
     // No bus traffic here: the leg task keeps each leg's count fresh (a move's ticks, or a
     // read of an idle leg every leg_count x leg_position_refresh). The panel's Seat tab
     // shows these against its pose table. One entry per leg, in MIBconfig.hpp Leg order:
@@ -515,11 +518,13 @@ std::string MibSystem::status_json() {
       const auto range = actuator.range();
       const auto result = actuator.move_result();
       json += fmt::format(
-          "{}{{\"name\":\"{}\",\"pos\":{},\"pos_age_ms\":{},\"target\":{},\"min\":{},"
+          "{}{{\"name\":\"{}\",\"node_id\":{},\"channel\":{},\"pos\":{},\"pos_age_ms\":{},"
+          "\"target\":{},\"min\":{},"
           "\"max\":{},\"commissioned\":{},\"ready\":{},\"online\":{},\"cal\":{},"
           "\"moving\":{},\"last_move\":{{\"outcome\":\"{}\",\"target\":{},\"final\":{},"
           "\"reason\":\"{}\"}}}}",
-          i ? "," : "", actuator.name(), pos ? std::to_string(*pos) : "null",
+          i ? "," : "", actuator.name(), mib::config::actuators[i].node_id,
+          mib::config::actuators[i].channel, pos ? std::to_string(*pos) : "null",
           pos ? actuator.position_age().count() : -1, target ? std::to_string(*target) : "null",
           range.min, range.max, actuator.commissioned() ? "true" : "false",
           actuator.ready() ? "true" : "false", actuator.online() ? "true" : "false",
@@ -560,11 +565,11 @@ void MibSystem::emit_telemetry() {
     temperature_sensor_get_celsius(s_chip_temp, &chip_c);
   v.push_back(chip_c);
   {
-    std::lock_guard<std::mutex> lock(seat_state_mutex_);
-    v.push_back(seat_state_.front_back_tilt);
-    v.push_back(seat_state_.lateral_tilt);
-    v.push_back(seat_state_.elevation);
-    v.push_back(seat_state_.translation);
+    const auto seat = measured_seat_state();
+    v.push_back(seat.front_back_tilt);
+    v.push_back(seat.lateral_tilt);
+    v.push_back(seat.elevation);
+    v.push_back(seat.translation);
   }
   const auto now = std::chrono::steady_clock::now();
   // Each board's last MotorState (copied out of handle_motor_state()'s cache first, so the

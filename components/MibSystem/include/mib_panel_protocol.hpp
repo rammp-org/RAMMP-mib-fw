@@ -26,7 +26,12 @@
 ///   0x06 STICK          [x f32][y f32]            drive input in place of the HMI's stick,
 ///        same meaning as XYTwist x / y, until 300 ms after the last. In AUTONOMOUS a
 ///        touch ends autonomy, as the HMI's stick does. No reply unless refused.
-///   0x07 SEAT           [axis u8][target f32]     rammp::SeatCommand. Reply OK / ERROR.
+///   0x07 SEAT           [axis u8][target f32]     rammp::SeatCommand. Axis 2
+///        is absolute level elevation in mm (f32 little-endian). OK admits a request to the
+///        leg task; ERROR carries the refusal reason. STATUS seat[0..3] is pitch/roll (deg),
+///        elevation/translation (mm); use only with seat_pose_valid. seat_elevation_ready
+///        gates command admission. seat_elevation_outcome is none/moving/arrived/stopped.
+///        Each legs[] row includes node_id and channel (0=M1).
 ///   0x08 ESTOP          [action u8]               1 = engage, 2 = start a clear attempt.
 ///   0x09 STATUS                                    Reply STATUS_REPLY, UTF-8 JSON.
 ///   0x0A LEG_MOVE       [leg u8][relative u8][counts i32]  Move one leg actuator

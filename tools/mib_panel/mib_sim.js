@@ -32,6 +32,7 @@ class SimMib {
     });
     // Synthetic level fixture: all three encoders travel 40 counts/mm from a 100 mm reference.
     this.liftLegs = this.legs.filter(l => ['ML', 'MR', 'RC'].includes(l.name)).map(leg => ({ leg, reference: leg.pos }));
+    this.elevationOutcome = 'none';
     this.plan = { lin: 0, ang: 0 }; this.tuningReq = 0; this.cmdSeq = 0;
     this.axes = AXES.map(a => ({
       ...a, online: a.id >= 2, override: null, overrideUntil: 0, clearReq: 0, tuning: null, tuningUntil: 0, lastCmd: { state: 0, mode: 2, vel: 0, torque: 0 },
@@ -112,13 +113,13 @@ class SimMib {
       case MIBP.SEAT:
         if (p.length !== 5 || p[0] > 3 || !Number.isFinite(F(1))) return this.err(f.type, 'invalid seat payload');
         if (p[0] === 2) {
-          if (!this.liftStatus().ready) return this.err(f.type, 'level elevation unavailable: check feedback, commissioning, IDLE, e-stop and calibration');
+          if (this.elevationOutcome === 'moving' || !this.liftStatus().ready) return this.err(f.type, 'level elevation unavailable: check feedback, commissioning, IDLE, e-stop and calibration');
           const displacement = Math.round((F(1) - 100) * 40);
           if (this.liftLegs.some(({ leg, reference }) => reference + displacement < leg.min || reference + displacement > leg.max)) {
             return this.err(f.type, 'level target outside simulated leg travel');
           }
           for (const { leg, reference } of this.liftLegs) leg.target = reference + displacement;
-          this.levelMove = true;
+          this.elevationOutcome = 'moving';
           return this.ok(f.type);
         }
         if (this.state !== 1) return this.err(f.type, 'refused: seat moves only in IDLE');
@@ -205,7 +206,8 @@ class SimMib {
       state: MIB_STATE[st], profile: this.profile, ethernet: true, ip: '192.168.4.1', rtps: this.state !== 0,
       estop: { latched: this.estop.latched, clearing: this.estop.clearing, cause: this.estop.cause, releases: this.estop.releases },
       panel_stick: now < this.stick.until, seat: this.seat.map((v, i) => i === 2 ? lift.mm : v),
-      seat_pose_valid: lift.valid, seat_elevation_ready: lift.ready,
+      seat_pose_valid: lift.valid, seat_elevation_ready: lift.ready && this.elevationOutcome !== 'moving',
+      seat_elevation_outcome: this.elevationOutcome,
       legs: this.legs.map(l => ({ name: l.name, pos: l.pos, pos_age_ms: 100, target: l.target, min: l.min, max: l.max, commissioned: l.commissioned, ready: l.ready, online: l.online, cal: l.cal, moving: l.target !== null, last_move: { outcome: 'NONE', target: 0, final: 0, reason: '' } })),
       axes: this.axes.map(a => {
         const s = a.reported, online = a.online && s && now - a.reportedT < 0.5;
@@ -261,12 +263,15 @@ class SimMib {
     // does. The boot latch has no hold and, with no HMI here, waits for the panel's clear.
     if ((this.state === 1 || this.state === 3 || this.state === 4 || this.state === 5) && this.estop.latched) { this.state = 6; this.estopHoldUntil = now + 3; }
     if (this.state === 6 && !this.estop.latched) this.state = 1;
-    if (this.levelMove) {
-      if (!this.liftStatus().ready) for (const { leg } of this.liftLegs) leg.target = null;
-      this.levelMove = this.liftLegs.some(({ leg }) => leg.target !== null);
+    if (this.elevationOutcome === 'moving' && !this.liftStatus().ready) {
+      for (const { leg } of this.liftLegs) leg.target = null;
+      this.elevationOutcome = 'stopped';
     }
     // The legs move at 800 counts/s toward the target, outside IDLE they stop where they are (the MIB disables the drive).
     for (const l of this.legs) { if (l.target === null) continue; if (this.state !== 1 || this.estop.latched) { l.target = null; continue; } const d = l.target - l.pos, s = Math.sign(d) * Math.min(Math.abs(d), 800 * dtAll); l.pos = Math.round(l.pos + s); if (l.pos === l.target) l.target = null; }
+    if (this.elevationOutcome === 'moving' && this.liftLegs.every(({ leg }) => leg.target === null)) {
+      this.elevationOutcome = 'arrived';
+    }
     if (this.state === 6 && this.estop.cause !== 'boot' && now >= this.estopHoldUntil && !this.estop.clearing) { this.estop.clearing = true; setTimeout(() => { this.estop.clearing = false; this.estop.latched = false; this.estop.releases++; }, 800); }
     while (dtAll > 1e-6) {
       const dt = Math.min(h, dtAll); dtAll -= dt;

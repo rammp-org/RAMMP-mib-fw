@@ -29,11 +29,23 @@ test('level command uses axis 2 and a little-endian absolute float, then reports
   };
   assert.equal((await link.status()).seat_elevation_ready, true);
   await link.seat(2, 110);
+  sim.handle = capture;
   assert.equal((await link.status()).seat[2], 100);
   sim.now = () => 2;
   sim.lastStep = 1.95;
   sim.step();
   assert.equal((await link.status()).seat[2], 101);
+  assert.equal((await link.status()).seat_elevation_outcome, 'moving');
+  assert.equal((await link.status()).seat_elevation_ready, false);
+  for (let i = 0; i < 12; i++) {
+    sim.now = () => 2.05 + i * 0.05;
+    sim.step();
+  }
+  assert.equal((await link.status()).seat_elevation_outcome, 'arrived');
+  await link.seat(2, 100);
+  sim.estop.latched = true;
+  sim.step();
+  assert.equal((await link.status()).seat_elevation_outcome, 'stopped');
 });
 
 test('missing leg feedback makes elevation unavailable', async () => {

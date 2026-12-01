@@ -17,6 +17,7 @@
 #include "format.hpp"
 #include "motor_names.hpp"
 #include "sdkconfig.h"
+#include "seat_tf.hpp"
 
 using namespace std::chrono_literals;
 
@@ -618,35 +619,239 @@ void MibSystem::leave_push_assist_if_lapsed() {
   logger_.warn("Handle forces went quiet: leaving PUSH_ASSIST - back to IDLE");
 }
 
-bool MibSystem::handle_seat_control_command(const rammp::SeatCommand &command) {
-  if (state_.load() != SystemState::IDLE) {
-    logger_.warn("Ignoring seat control command while system is not IDLE");
-    return false;
-  }
+namespace {
+using Leg = mib::config::Leg;
+constexpr std::array kSeatLegs{Leg::MAIN_LEFT, Leg::MAIN_RIGHT, Leg::REAR_CASTER};
 
-  std::lock_guard<std::mutex> lock(seat_state_mutex_);
-  switch (command.axis) {
-  case rammp::SeatAxis::FRONT_BACK_TILT:
-    seat_state_.front_back_tilt = command.target;
-    break;
-  case rammp::SeatAxis::LATERAL_TILT:
-    seat_state_.lateral_tilt = command.target;
-    break;
-  case rammp::SeatAxis::ELEVATION:
-    seat_state_.elevation = command.target;
-    break;
-  case rammp::SeatAxis::TRANSLATION:
-    seat_state_.translation = command.target;
-    break;
-  default:
-    logger_.warn("Ignoring unknown seat axis {}", static_cast<uint8_t>(command.axis));
-    return false;
-  }
+const std::optional<mib::SeatLegMap> &seat_map() {
+  constexpr auto &ends = mib::config::seat_count_ends;
+  static const auto map = mib::SeatLegMap::create(
+      mib::config::seat_geometry, mib::config::seat_leg_calibration, {ends[0].min, ends[0].max},
+      {ends[1].min, ends[1].max}, {ends[2].min, ends[2].max});
+  return map;
+}
+} // namespace
 
-  drive_controller_.set_seat_target(static_cast<uint8_t>(command.axis), command.target);
-  logger_.info("Seat control command applied: axis={} target={} - placeholder",
-               static_cast<uint8_t>(command.axis), command.target);
+bool MibSystem::seat_motion_allowed() const {
+  return state_.load() == SystemState::IDLE && !latch_.is_active() && !ota_active_.load();
+}
+
+bool MibSystem::legs_idle_for_elevation() {
+  if (!leg_task_ready_)
+    return false;
+  for (const auto &row : mib::config::actuators) {
+    auto &leg = mib_.actuator(row.leg);
+    if (leg.moving() || leg.calibration_mode())
+      return false;
+  }
+  for (auto id : kSeatLegs) {
+    const auto &leg = mib_.actuator(id);
+    const auto limits = leg.range();
+    const auto &profile = leg.config().profile;
+    if (!leg.ready() || limits.min >= limits.max || !profile.velocity || !profile.acceleration)
+      return false;
+  }
   return true;
+}
+
+std::optional<std::array<mib::SeatAxisProfile, 3>>
+MibSystem::elevation_profile(const std::array<int32_t, 3> &from, const std::array<int32_t, 3> &to) {
+  std::array<mib::SeatAxisTravel, 3> travel{};
+  for (size_t i = 0; i < travel.size(); ++i) {
+    const auto &leg = mib_.actuator(kSeatLegs[i]);
+    const auto range = leg.range();
+    const auto &config = leg.config();
+    travel[i] = {from[i],
+                 to[i],
+                 range.min,
+                 range.max,
+                 config.tolerance,
+                 config.profile.velocity,
+                 config.profile.acceleration};
+  }
+  return mib::seat_group_profile(travel);
+}
+
+std::optional<mib::SeatPose>
+MibSystem::measured_seat(std::array<int32_t, 3> *counts,
+                         std::chrono::steady_clock::time_point *oldest) {
+  // The three-leg model assumes the carriages stay at their verified zero.
+  if (!leg_task_ready_ || !mib::config::seat_carriages_fixed_at_zero ||
+      mib::config::actuator_config(Leg::LEFT_CARRIAGE).commissioned ||
+      mib::config::actuator_config(Leg::RIGHT_CARRIAGE).commissioned || !seat_map())
+    return std::nullopt;
+  std::array<int32_t, 3> samples{};
+  auto oldest_sample = std::chrono::steady_clock::time_point::max();
+  // One idle encoder per refresh. Allow one slot of scheduling slack.
+  constexpr auto max_age = mib::config::leg_position_refresh * (mib::config::leg_count + 1);
+  for (size_t i = 0; i < samples.size(); ++i) {
+    auto &leg = mib_.actuator(kSeatLegs[i]);
+    const auto sample = leg.fresh_position(max_age);
+    if (!sample)
+      return std::nullopt;
+    samples[i] = sample->counts;
+    oldest_sample = std::min(oldest_sample, sample->acquired);
+  }
+  const auto pose = seat_map()->pose_at({samples[0], samples[1], samples[2]}, 0.0f);
+  if (!pose || !std::isfinite(pose->elevation_mm) || !std::isfinite(pose->pitch_deg) ||
+      !std::isfinite(pose->roll_deg))
+    return std::nullopt;
+  if (std::chrono::steady_clock::now() - oldest_sample > max_age)
+    return std::nullopt;
+  if (counts)
+    *counts = samples;
+  if (oldest)
+    *oldest = oldest_sample;
+  return pose;
+}
+
+rammp::SeatState MibSystem::measured_seat_state(bool *valid, bool *ready) {
+  const auto pose = measured_seat();
+  if (valid)
+    *valid = pose.has_value();
+  if (ready)
+    *ready = pose && seat_motion_allowed() && !elevation_reserved_ && legs_idle_for_elevation();
+  if (!pose) {
+    constexpr float missing = std::numeric_limits<float>::quiet_NaN();
+    return {missing, missing, missing, missing};
+  }
+  return {pose->pitch_deg, pose->roll_deg, pose->elevation_mm, pose->translation_mm};
+}
+
+bool MibSystem::handle_seat_control_command(const rammp::SeatCommand &command,
+                                            std::string *reason) {
+  auto refuse = [&](const char *why) {
+    if (reason)
+      *reason = why;
+    logger_.warn("Seat request refused: {}", why);
+    return false;
+  };
+  if (!seat_motion_allowed())
+    return refuse("seat requires IDLE, clear e-stop and no OTA");
+  if (!std::isfinite(command.target))
+    return refuse("non-finite seat target");
+  if (command.axis != rammp::SeatAxis::ELEVATION) {
+    switch (command.axis) {
+    case rammp::SeatAxis::FRONT_BACK_TILT:
+    case rammp::SeatAxis::LATERAL_TILT:
+    case rammp::SeatAxis::TRANSLATION:
+      drive_controller_.set_seat_target(static_cast<uint8_t>(command.axis), command.target);
+      return true;
+    default:
+      return refuse("unknown seat axis");
+    }
+  }
+  if (command.target < 0 || command.target > 250)
+    return refuse("elevation outside 0..250 mm");
+  std::unique_lock lock(leg_command_mutex_, std::try_to_lock);
+  if (!lock || elevation_reserved_ || !legs_idle_for_elevation())
+    return refuse("legs unavailable or busy");
+  std::array<int32_t, 3> from{};
+  if (!measured_seat(&from))
+    return refuse("seat needs verified calibration and fresh ML/MR/RC feedback");
+  const auto target = seat_map()->counts_for({.elevation_mm = command.target});
+  if (!target)
+    return refuse("height unreachable with seat level");
+  if (!elevation_profile(from, {target->main_left, target->main_right, target->rear_caster}))
+    return refuse("seat travel exceeds installed limits");
+  elevation_request_ = *target;
+  elevation_outcome_ = mib::Actuator::Outcome::MOVING;
+  elevation_reserved_ = true;
+  return true;
+}
+
+// The leg task owns group startup and rollback. No actuator is polled between
+// individual starts, so a refused start cannot release a partial group to run.
+void MibSystem::stop_elevation() {
+  elevation_request_.reset();
+  bool stopped = true;
+  for (size_t i = 0; i < kSeatLegs.size(); ++i) {
+    if (!elevation_started_[i])
+      continue;
+    if (mib_.actuator(kSeatLegs[i]).stop())
+      elevation_started_[i] = false;
+    else
+      stopped = false;
+  }
+  if (stopped) elevation_outcome_ = mib::Actuator::Outcome::STOPPED;
+  elevation_stopping_ = !stopped;
+  elevation_reserved_ = !stopped;
+}
+
+void MibSystem::step_elevation() {
+  if (!elevation_reserved_)
+    return;
+  std::lock_guard<std::mutex> lock(leg_command_mutex_);
+  std::array<int32_t, 3> from{};
+  if (elevation_stopping_ || !seat_motion_allowed() || !measured_seat(&from)) {
+    stop_elevation();
+    return;
+  }
+  if (elevation_request_) {
+    const auto target = *elevation_request_;
+    elevation_request_.reset();
+    const std::array to{target.main_left, target.main_right, target.rear_caster};
+    if (!legs_idle_for_elevation()) {
+      stop_elevation();
+      return;
+    }
+    // Fresh, stationary samples for planning, before any drive can enable.
+    for (auto id : kSeatLegs) {
+      int32_t median, spread;
+      auto &leg = mib_.actuator(id);
+      if (!seat_motion_allowed() || !leg.read_position_median(median, spread) ||
+          spread > leg.config().max_start_spread) {
+        stop_elevation();
+        return;
+      }
+    }
+    const auto plan = measured_seat(&from) ? elevation_profile(from, to) : std::nullopt;
+    if (!plan) {
+      stop_elevation();
+      return;
+    }
+    for (size_t i = 0; i < to.size(); ++i) {
+      const auto profile = (*plan)[i];
+      if (!profile.velocity)
+        continue;
+      auto &leg = mib_.actuator(kSeatLegs[i]);
+      if (!seat_motion_allowed() ||
+          !leg.move_absolute(to[i], {profile.velocity, profile.acceleration})) {
+        stop_elevation();
+        return;
+      }
+      elevation_started_[i] = true;
+    }
+    elevation_deadline_ = std::chrono::steady_clock::now() + 30s;
+  }
+  if (std::chrono::steady_clock::now() >= elevation_deadline_) {
+    stop_elevation();
+    return;
+  }
+  bool complete = true;
+  for (size_t i = 0; i < kSeatLegs.size(); ++i) {
+    if (!elevation_started_[i])
+      continue;
+    auto &leg = mib_.actuator(kSeatLegs[i]);
+    if (!seat_motion_allowed() || !leg.poll()) {
+      stop_elevation();
+      return;
+    }
+    const auto outcome = leg.move_result().outcome;
+    if (outcome == mib::Actuator::Outcome::MOVING)
+      complete = false;
+    else if (outcome != mib::Actuator::Outcome::ARRIVED) {
+      stop_elevation();
+      return;
+    }
+  }
+  if (complete) {
+    elevation_outcome_ = mib::Actuator::Outcome::ARRIVED;
+    elevation_started_.fill(false);
+    elevation_reserved_ = false;
+  } else if (!seat_motion_allowed()) {
+    stop_elevation();
+  }
 }
 
 bool MibSystem::handle_drive_command(const rammp::DriveCommand &command) {
@@ -920,10 +1125,7 @@ void MibSystem::publish_system_state() {
     break;
   }
 
-  {
-    std::lock_guard<std::mutex> lock(seat_state_mutex_);
-    status.current_seat_state = seat_state_;
-  }
+  status.current_seat_state = measured_seat_state();
 
   // Speed is the average of the commanded wheel speeds, matching what
   // publish_motor_commands() sends: zero unless the chair is driving.
@@ -1060,6 +1262,7 @@ void MibSystem::start_leg_task() {
   });
   leg_next_wake_ = std::chrono::steady_clock::now();
   leg_task_->start();
+  leg_task_ready_ = true;
 }
 
 void MibSystem::run_leg_step() {
@@ -1068,8 +1271,9 @@ void MibSystem::run_leg_step() {
   // so an e-stop stops a leg within one tick. Stopping is disabling voltage: the EHAs cannot be
   // back-driven, and the streamed target ends with the move, so nothing resumes when the drive is
   // enabled.
-  const bool may_move =
-      state_.load() == SystemState::IDLE && !latch_.is_active() && !ota_active_.load();
+  const bool group_tick = elevation_reserved_.load();
+  if (group_tick) step_elevation();
+  const bool may_move = seat_motion_allowed();
   if (!may_move) {
     for (size_t i = 0; i < mib::config::leg_count; i++) {
       auto &actuator = mib_.actuator(static_cast<mib::config::Leg>(i));
@@ -1080,7 +1284,7 @@ void MibSystem::run_leg_step() {
       }
     }
   }
-  mib_.poll_actuators();
+  if (!group_tick) mib_.poll_actuators();
   mib_.save_actuator_positions();
 
   // One idle leg's encoder at a time, for the status JSON (a moving leg's ticks read it).
@@ -1241,7 +1445,11 @@ void MibSystem::publish_battery_state() {
 
 mib::Actuator *MibSystem::leg_for_command(uint8_t leg, bool needs_motion, const char *what,
                                           std::string &why) {
-  if (!mib_.actuators_ready()) {
+  if (elevation_reserved_) {
+    why = "seat elevation in progress";
+    return nullptr;
+  }
+  if (!leg_task_ready_) {
     why = "leg actuators are not up (CAN)";
     return nullptr;
   }
@@ -1270,6 +1478,11 @@ mib::Actuator *MibSystem::leg_for_command(uint8_t leg, bool needs_motion, const 
 }
 
 bool MibSystem::move_leg(uint8_t leg, int32_t counts, bool relative, std::string &why) {
+  std::unique_lock lock(leg_command_mutex_, std::try_to_lock);
+  if (!lock) {
+    why = "another leg command is in progress";
+    return false;
+  }
   auto *actuator = leg_for_command(leg, true, "legs move", why);
   if (!actuator) {
     return false;
@@ -1284,6 +1497,11 @@ bool MibSystem::move_leg(uint8_t leg, int32_t counts, bool relative, std::string
 }
 
 bool MibSystem::jog_leg(uint8_t leg, int32_t delta, std::string &why) {
+  std::unique_lock lock(leg_command_mutex_, std::try_to_lock);
+  if (!lock) {
+    why = "another leg command is in progress";
+    return false;
+  }
   auto *actuator = leg_for_command(leg, true, "legs jog", why);
   if (!actuator) {
     return false;
@@ -1296,6 +1514,11 @@ bool MibSystem::jog_leg(uint8_t leg, int32_t delta, std::string &why) {
 }
 
 bool MibSystem::set_leg_calibration(uint8_t leg, bool on, std::string &why) {
+  std::unique_lock lock(leg_command_mutex_, std::try_to_lock);
+  if (!lock) {
+    why = "another leg command is in progress";
+    return false;
+  }
   auto *actuator = leg_for_command(leg, false, "calibration mode changes", why);
   if (!actuator) {
     return false;
@@ -1313,6 +1536,11 @@ bool MibSystem::set_leg_range(uint8_t leg, int32_t min_counts, int32_t max_count
                               std::string &why) {
   if (min_counts >= max_counts) {
     why = "min must be below max";
+    return false;
+  }
+  std::unique_lock lock(leg_command_mutex_, std::try_to_lock);
+  if (!lock) {
+    why = "another leg command is in progress";
     return false;
   }
   auto *actuator = leg_for_command(leg, false, "leg ranges change", why);
@@ -1669,6 +1897,23 @@ void MibSystem::publish_motor_states() {
 }
 
 void MibSystem::publish_odometry() {
+  if constexpr (mib::publish_seat_tf) {
+    std::chrono::steady_clock::time_point oldest{};
+    const auto seat = measured_seat(nullptr, &oldest);
+    const auto now = std::chrono::steady_clock::now();
+    const auto transform = mib::seat_transform(seat, oldest, last_seat_tf_, now,
+                                               std::chrono::system_clock::now());
+    if (transform) {
+      rammp::TFMessage tf{};
+      tf.transforms.push_back(*transform);
+      if (tf_publisher_->publish(tf)) {
+        last_seat_tf_ = oldest;
+      } else {
+        logger_.warn("Failed to publish measured chassis transform");
+      }
+    }
+  }
+
   rammp::MotorState left{};
   rammp::MotorState right{};
   {
@@ -1708,7 +1953,7 @@ void MibSystem::publish_odometry() {
 
   rammp::Odometry odometry{};
   odometry.header = header;
-  odometry.child_frame_id = rammp::kBaseFrame;
+  odometry.child_frame_id = mib::planar_child_frame;
   odometry.pose.pose.position = {.x = pose.x_m, .y = pose.y_m, .z = 0.0};
   odometry.pose.pose.orientation = orientation;
   odometry.twist.twist.linear.x = velocity.linear_mps;
@@ -1724,12 +1969,12 @@ void MibSystem::publish_odometry() {
   rammp::TFMessage tf{};
   tf.transforms.push_back({
       .header = header,
-      .child_frame_id = rammp::kBaseFrame,
+      .child_frame_id = mib::planar_child_frame,
       .transform = {.translation = {.x = pose.x_m, .y = pose.y_m, .z = 0.0},
                     .rotation = orientation},
   });
   if (!tf_publisher_->publish(tf)) {
-    logger_.warn("Failed to publish odom -> base_link transform");
+    logger_.warn("Failed to publish planar odometry transform");
   }
 }
 
