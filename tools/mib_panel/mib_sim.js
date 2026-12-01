@@ -24,8 +24,8 @@ class SimMib {
     this.streaming = false; this.baud = 115200; this.state = 0; this.profile = 1; this.estop = { latched: true, clearing: false, cause: 'boot', releases: 0 };
     this.seat = [0, 0, 0, 0]; this.stick = { x: 0, y: 0, until: 0 }; this.hmi = { x: 0, y: 0 };
     // Six leg actuators as the MIB reports them (MIBconfig.hpp order); the carriages are not homed.
-    // The legs as the MIB reports them (MIBconfig.hpp order); only MR is commissioned.
-    this.legs = [['MR', 14816, 10000, 18000], ['ML', 28500, 25000, 32000], ['LCarr', 0, 0, 20000], ['RCarr', 0, 0, 20000]].map(([name, pos, min, max], i) => ({ name, pos, target: null, min, max, commissioned: i === 0, ready: i === 0, online: true, cal: false }));
+    // The legs as the MIB reports them (MIBconfig.hpp order); the seat legs MR, ML and RC are commissioned.
+    this.legs = [['MR', 14816, 10000, 18000], ['ML', 28500, 25000, 32000], ['LCarr', 0, 0, 20000], ['RCarr', 0, 0, 20000], ['RC', 53500, 50000, 57000]].map(([name, pos, min, max], i) => ({ name, pos, target: null, min, max, commissioned: [0, 1, 4].includes(i), ready: [0, 1, 4].includes(i), online: true, cal: false }));
     this.plan = { lin: 0, ang: 0 }; this.tuningReq = 0; this.cmdSeq = 0;
     this.axes = AXES.map(a => ({
       ...a, online: a.id >= 2, override: null, overrideUntil: 0, clearReq: 0, tuning: null, tuningUntil: 0, lastCmd: { state: 0, mode: 2, vel: 0, torque: 0 },
@@ -99,7 +99,7 @@ class SimMib {
         this.stick = { x: Math.max(-1, Math.min(1, F(0))), y: Math.max(-1, Math.min(1, F(4))), until: now + 0.3 }; return;
       case MIBP.SEAT:
         if (this.state !== 1) return this.err(f.type, 'refused: seat moves only in IDLE');
-        this.seat[p[0]] = F(1); this.log(`I RAMMP_MIB: Seat control command applied: axis=${p[0]} target=${F(1)} - placeholder`); return this.ok(f.type);
+        this.seat[p[0]] = F(1); this.log(`I RAMMP_MIB: Seat control command applied: axis=${p[0]} target=${F(1)}${p[5] & 1 ? ' (tilt back allowed)' : ''} - placeholder`); return this.ok(f.type);
       case MIBP.LEG_MOVE: {
         const l = this.legs[p[0]];
         if (!l) return this.err(f.type, 'no such leg');
@@ -139,6 +139,11 @@ class SimMib {
         if (!l.commissioned) return this.err(f.type, `${l.name} is not commissioned: the MIB never writes to it`);
         if (this.state !== 1) return this.err(f.type, 'calibration mode changes only in IDLE');
         l.cal = p[1] !== 0; this.log(`I ${l.name}: calibration mode ${l.cal ? 'on, range clamp lifted' : 'off, range clamp restored'} from the control panel`); return this.ok(f.type, p[0]);
+      }
+      case MIBP.LEG_PID: {
+        const l = this.legs[p[0]];
+        if (!l) return this.err(f.type, 'no such leg');
+        return this.reply(MIBP.LEG_PID_REPLY, new TextEncoder().encode(JSON.stringify({ leg: p[0], name: l.name, p: 4, i: 0, d: 0, max_i: 0, deadzone: 0 })));
       }
       case MIBP.ESTOP:
         if (p[0] === 1) { this.estop.latched = true; this.estop.cause = 'panel'; this.log('W RAMMP_MIB: E-stop engaged from the control panel'); }

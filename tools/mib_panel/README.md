@@ -86,9 +86,12 @@ environment deploys from `main` only).
   change (set it from the legs' current positions or type the counts) and the
   same button locks it again. The edit lives only on the page: **Export
   poses.json** downloads the file to replace `config/poses.json` with and
-  commit, which is what every panel shares. Below that, targets for
-  the four seat axes (rammp-rtps seat table), which the MIB accepts and reports
-  but does not yet map onto the legs.
+  commit, which is what every panel shares. Below that, the four seat axes
+  (rammp-rtps seat table). Only **Elevation** moves the seat legs (ML, MR, RC),
+  with the seat level; the MIB refuses a height a level seat cannot reach, and
+  the other axes. The testing checkbox lets an elevation above a level seat's
+  reach tilt the seat back instead (SEAT flag bit 0). The values shown are the
+  seat pose the MIB measures from the legs.
 - **Calibration**: each leg's **range**, the calibrated travel in encoder
   counts that the MIB clamps it to. **Lift clamp** sends `LEG_CALIBRATE`,
   the actuator's calibration mode, in which jogs may pass the current range;
@@ -102,7 +105,8 @@ environment deploys from `main` only).
   `MIBconfig.hpp` from then on. Restore the clamp when done; every boot
   restores it anyway. Jogs, like moves, are taken only in IDLE with the
   e-stop clear, and with the clamp lifted nothing limits travel but the
-  controller's current limit and any limit switches.
+  controller's current limit and any limit switches. **Read gains** sends
+  `LEG_PID` for each leg and shows its position PID as the controller holds it.
 - **Sensors and data**: every telemetry channel, with live values, plots of
   any six, and CSV export. Channels named `sensor.*` get a tile. Today that is
   the P4's die temperature; a sensor added to the firmware shows up by adding

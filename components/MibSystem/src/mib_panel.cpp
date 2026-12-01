@@ -348,10 +348,12 @@ void MibSystem::handle_panel_frame(const espp::stream_frame::Frame &f,
       return;
     const rammp::SeatCommand command{.axis = static_cast<rammp::SeatAxis>(p[0]),
                                      .target = get_f32(p, 1)};
-    if (handle_seat_control_command(command))
+    const bool allow_tilt_back = p.size() >= 6 && (p[5] & 0x01) != 0;
+    if (handle_seat_control_command(command, allow_tilt_back))
       reply_ok(reply, f.type);
     else
-      reply_error(reply, f.type, "refused: seat moves only in IDLE");
+      reply_error(reply, f.type, "refused: see the log (not IDLE, a seat leg not ready, or "
+                                 "out of reach)");
     return;
   }
   case P::kLegMove: {
@@ -390,6 +392,19 @@ void MibSystem::handle_panel_frame(const espp::stream_frame::Frame &f,
     std::string why;
     if (set_leg_calibration(p[0], p[1] != 0, why))
       reply_ok(reply, f.type, p[0]);
+    else
+      reply_error(reply, f.type, why);
+    return;
+  }
+  case P::kLegPid: {
+    if (!need(1))
+      return;
+    std::string json;
+    std::string why;
+    if (read_leg_pid(p[0], json, why))
+      reply(reply_frame(
+          P::kLegPidReply,
+          std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(json.data()), json.size())));
     else
       reply_error(reply, f.type, why);
     return;
