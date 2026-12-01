@@ -52,6 +52,39 @@ constexpr float battery_percent_at(std::span<const BatteryCurvePoint> curve, flo
   return curve.back().percent;
 }
 
+/// @brief How many of `curve`'s points lie above `empty_volts`: battery_curve_floored()'s size
+/// is this plus one.
+constexpr size_t battery_points_above(std::span<const BatteryCurvePoint> curve, float empty_volts) {
+  size_t count = 0;
+  for (const auto &point : curve) {
+    if (point.volts > empty_volts) {
+      count++;
+    }
+  }
+  return count;
+}
+
+/// @brief `curve` with its bottom moved up to `empty_volts`: that voltage reads 0 %, the last
+/// point still reads 100 %, and in between the curve keeps its shape, rescaled. Points at or
+/// below `empty_volts` are dropped. For an operating floor above the cells' own empty point.
+/// N must be battery_points_above(curve, empty_volts) + 1; check the result with
+/// battery_curve_valid().
+template <size_t N>
+constexpr std::array<BatteryCurvePoint, N>
+battery_curve_floored(std::span<const BatteryCurvePoint> curve, float empty_volts) {
+  std::array<BatteryCurvePoint, N> floored{};
+  const float floor_percent = battery_percent_at(curve, empty_volts);
+  const float range = curve.back().percent - floor_percent;
+  floored[0] = {empty_volts, 0.0f};
+  size_t next = 1;
+  for (const auto &point : curve) {
+    if (point.volts > empty_volts && next < N && range > 0.0f) {
+      floored[next++] = {point.volts, (point.percent - floor_percent) / range * 100.0f};
+    }
+  }
+  return floored;
+}
+
 /// @brief The chair battery's charge from its voltage readings, steady while the motors
 /// draw current.
 ///

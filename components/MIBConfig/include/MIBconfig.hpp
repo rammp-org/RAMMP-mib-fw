@@ -349,22 +349,18 @@ inline constexpr auto battery_stale_after = std::chrono::seconds{90};
 inline constexpr std::uint8_t battery_technology = rammp::kPowerSupplyTechnologyLion;
 inline constexpr float battery_design_capacity_ah = 20.0f;
 
-/// @brief The chair battery's voltage-to-charge curve, for /base/battery_state's percentage.
+/// @brief The cells' resting voltage against their own charge: a generic curve for NMC-type
+/// lithium-ion cells, per cell, times the pack's 13 in series, so each point reads against the
+/// datasheet's cell voltages. Full is the charger's 4.20 V a cell (54.6 V); the cells' own
+/// empty is taken at 3.00 V (39.0 V). Not measured on this pack, so its middle may be off by
+/// several percent. battery_curve is this with its bottom moved up to battery_empty_volts.
 ///
-/// A generic resting-voltage curve for NMC-type lithium-ion cells, per cell, times the
-/// pack's 13 in series, so each point reads against the datasheet's cell voltages. Full is the
-/// charger's 4.20 V a cell (54.6 V). Empty is ASSUMED at 3.00 V a cell (39.0 V): the BMS's
-/// cutoff is not in the listing. The curve is steep below 3.45 V a cell (5 %), so an empty
-/// point anywhere in 3.0..3.2 V moves the readout only in the last few percent.
-///
-/// The curve is generic, not measured on this pack, so the middle of it may be off by several
-/// percent. To replace it: any table of rested pack voltage (ascending) against charge works,
-/// as many points as needed; the gauge interpolates linearly and clamps below the first point
-/// and above the last. Best is one measured on this pack: charge it full, let it rest an hour,
-/// then log /base/battery_state through a full discharge at a steady load and read the
-/// voltage at each 10 % of the 20 Ah used.
+/// To replace it: any table of rested pack voltage (ascending) against charge works, as many
+/// points as needed; the gauge interpolates linearly. Best is one measured on this pack:
+/// charge it full, let it rest an hour, then log /base/battery_state through a discharge at a
+/// steady load and read the voltage at each 10 % of the 20 Ah used.
 inline constexpr float battery_series_cells = 13.0f;
-inline constexpr std::array<BatteryCurvePoint, 12> battery_curve{{
+inline constexpr std::array<BatteryCurvePoint, 12> battery_cell_curve{{
     {battery_series_cells * 3.00f, 0.0f},
     {battery_series_cells * 3.45f, 5.0f},
     {battery_series_cells * 3.55f, 10.0f},
@@ -378,8 +374,23 @@ inline constexpr std::array<BatteryCurvePoint, 12> battery_curve{{
     {battery_series_cells * 4.08f, 90.0f},
     {battery_series_cells * 4.20f, 100.0f},
 }};
+static_assert(battery_curve_valid(battery_cell_curve),
+              "battery_cell_curve: volts must rise, percent must not fall and stay in 0..100");
+
+/// @brief The pack voltage at rest that reads 0 %: an operating floor Alex chose, not the BMS
+/// cutoff (which the listing does not give). The chair ran down to 46.4-46.8 V on 2026-11-30.
+/// 46.5 V is 3.58 V a cell, about 14 % of the cells' own charge. Change it here; battery_curve
+/// follows.
+inline constexpr float battery_empty_volts = 46.5f;
+
+/// @brief The chair battery's voltage-to-charge curve, for /base/battery_state's percentage:
+/// battery_cell_curve rescaled so battery_empty_volts is 0 % and 54.6 V is 100 %, the same
+/// shape between. The gauge clamps to 0..100 % outside.
+inline constexpr auto battery_curve =
+    battery_curve_floored<battery_points_above(battery_cell_curve, battery_empty_volts) + 1>(
+        battery_cell_curve, battery_empty_volts);
 static_assert(battery_curve_valid(battery_curve),
-              "battery_curve: volts must rise, percent must not fall and stay in 0..100");
+              "battery_curve: battery_empty_volts must sit below the full point");
 
 /// @brief A battery reading counts as at rest once no drive board and no leg has drawn
 /// current for this long: the voltage has come back up from the sag. While it has not,
