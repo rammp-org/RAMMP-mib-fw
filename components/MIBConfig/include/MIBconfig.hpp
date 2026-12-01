@@ -9,6 +9,7 @@
 #include "battery_gauge.hpp"
 #include "driver/gpio.h"
 #include "messages/battery_message.hpp"
+#include "seat_geometry.hpp"
 
 namespace mib::config {
 
@@ -525,4 +526,123 @@ inline constexpr const ActuatorConfig &actuator_config(Leg leg) {
   return actuators[static_cast<std::size_t>(leg)];
 }
 
+/// @brief Seat kinematics geometry (millimetres, degrees).
+///
+/// Derived from the Demo-Software URDF
+/// (core/rammp_prototype_description/urdf/rammp_prototype_base.urdf), converted to millimetres.
+/// Chassis frame = rammp base frame (URDF root link): x forward, y left, z up.
+/// Each comment names the URDF joint(s) a number comes from.
+inline constexpr SeatGeometry seat_geometry{
+    .main_left =
+        {
+            // dw_main_plate_l origin + motor_swing_arm_l origin
+            .pivot_mm = {.x_mm = 166.82f, .y_mm = 182.00f, .z_mm = 113.42f},
+            // drive_motor_l origin + drive_wheel_l origin
+            .pivot_to_wheel_mm = {.x_mm = 318.77f, .y_mm = 119.54f, .z_mm = -13.80f},
+            .wheel_radius_mm = 184.06f, // drive_wheel_l collision cylinder
+            .min_arm_deg = -45.0f,      // motor_swing_arm_l limits
+            .max_arm_deg = 45.0f,
+        },
+    .main_right =
+        {
+            // dw_main_plate_r origin + motor_swing_arm_r origin
+            .pivot_mm = {.x_mm = 166.82f, .y_mm = -187.12f, .z_mm = 113.42f},
+            // drive_motor_r origin + drive_wheel_r origin
+            .pivot_to_wheel_mm = {.x_mm = 318.77f, .y_mm = -119.55f, .z_mm = -13.80f},
+            .wheel_radius_mm = 184.06f, // drive_wheel_r collision cylinder
+            .min_arm_deg = -45.0f,      // motor_swing_arm_r limits
+            .max_arm_deg = 45.0f,
+        },
+    .rear_caster =
+        {
+            // rear_caster_arm_mount origin + rear_caster_swing_arm origin
+            .pivot_mm = {.x_mm = -31.75f, .y_mm = 0.11f, .z_mm = 8.89f},
+            // rear_casteer_wheel_l / rear_caster_wheel_r origins, y averaged to one wheel
+            .pivot_to_wheel_mm = {.x_mm = -209.55f, .y_mm = 0.0f, .z_mm = 12.70f},
+            .wheel_radius_mm = 101.07f, // rear_caster_wheel_r collision cylinder
+            .min_arm_deg = -45.0f,      // rear_caster_swing_arm limits
+            .max_arm_deg = 45.0f,
+        },
+
+    // Pins relative to the swing-arm pivot, in the arm's (x, z) plane.
+    // Arm pin: motor_elevator_l origin. Plate pin: motor_elevator_pivot_l origin.
+    // TODO(bench): confirm the plate pin from CAD. motor_elevator_rod_link_l is the other
+    // candidate (50.8 mm higher) and changes stroke by up to ~13 mm at the ends of travel.
+    // TODO(bench): retracted length. Placeholder = pin-to-pin length at arm angle −45°,
+    // to 0.01 mm (287.5836).
+    .main_left_linkage =
+        {
+            .arm_pin_x_mm = -103.72f,
+            .arm_pin_z_mm = 126.68f,
+            .plate_pin_x_mm = 298.85f,
+            .plate_pin_z_mm = 109.69f,
+            .retracted_length_mm = 287.58f,
+        },
+    .main_right_linkage =
+        {
+            .arm_pin_x_mm = -103.72f,
+            .arm_pin_z_mm = 126.68f,
+            .plate_pin_x_mm = 298.85f,
+            .plate_pin_z_mm = 109.69f,
+            .retracted_length_mm = 287.58f,
+        },
+
+    // dw_main_plate_l / dw_main_plate_r limits.
+    // TODO(bench): Demo-Software's calibrated carriage range was 0–300 mm.
+    .min_carriage_mm = -400.0f,
+    .max_carriage_mm = 400.0f,
+
+    // Ground clearance of the swing-arm pivots, from the pivot heights above. 0 only keeps the
+    // pivots themselves out of the floor (with a level seat, elevation down to -8.89 mm, the rear
+    // caster pivot's height).
+    // TODO(bench): measure the lowest chassis / carriage-plate point below each pivot and the
+    // margin wanted, and raise this to match.
+    .min_pivot_clearance_mm = 0.0f,
+
+    // TODO(bench): every transmission below is a placeholder (1 mm per rev, 1:1, no offset)
+    // until the actuator lead, gear ratios and directions are measured.
+    .main_left_transmission = Transmission::linear(1.0f, 1.0f),
+    .main_right_transmission = Transmission::linear(1.0f, 1.0f),
+    // Encoder sits after the shock, on the swing arm: 1:1 is real; sign and offset are not.
+    .rear_caster_transmission = Transmission::rotary(1.0f),
+    .left_carriage_transmission = Transmission::linear(1.0f, 1.0f),
+    .right_carriage_transmission = Transmission::linear(1.0f, 1.0f),
+};
+
+/// @brief Swing-arm angle at each end of the seat legs' calibrated ranges (SeatControl).
+///
+/// To calibrate one leg: in the control panel's Calibration tab, lift its clamp, jog it to each
+/// mechanical end and note the counts, then save them as its range. Then set the two angles
+/// here: the arm angle at the lower count and at the higher count.
+// Measured on the chair at both range ends (tape-measured pivot and axle heights above the
+// floor, chassis tilt from a digital protractor): seat lowest at ML's higher count, MR's and RC's
+// lower counts; seat highest at the other ends. The model's pitch at both ends is within ~1° of
+// the measured tilt.
+inline constexpr SeatLegCalibration seat_leg_calibration{
+    .main_left = {.arm_deg_at_min_counts = -35.6f, .arm_deg_at_max_counts = 0.5f},
+    .main_right = {.arm_deg_at_min_counts = 0.5f, .arm_deg_at_max_counts = -35.6f},
+    .rear_caster = {.arm_deg_at_min_counts = -18.1f, .arm_deg_at_max_counts = 23.9f},
+    // The main legs' encoders sit on the swing-arm pivot: counts are linear in arm angle.
+    .main_leg_encoder_on_actuator = false,
+};
+
+/// @brief How often the seat task checks for a new seat target and, while the seat legs move,
+/// reports where the seat is.
+inline constexpr auto seat_task_interval = std::chrono::milliseconds{100};
+inline constexpr auto seat_report_interval = std::chrono::milliseconds{500};
+
+/// @brief A seat move that has not reached its target in this long is stopped.
+inline constexpr auto seat_move_timeout = std::chrono::seconds{30};
+
+/// @brief Floor on a seat leg's speed, as a fraction of its profile velocity, when its speed is
+/// scaled down so the three legs arrive together. Too slow a speed makes the controller's
+/// velocity loop cog.
+inline constexpr float seat_min_speed_fraction = 0.25f;
+
+// A zero gear ratio would make actuator degrees -> joint position divide by zero.
+static_assert(seat_geometry.main_left_transmission.deg_per_unit != 0.0f);
+static_assert(seat_geometry.main_right_transmission.deg_per_unit != 0.0f);
+static_assert(seat_geometry.rear_caster_transmission.deg_per_unit != 0.0f);
+static_assert(seat_geometry.left_carriage_transmission.deg_per_unit != 0.0f);
+static_assert(seat_geometry.right_carriage_transmission.deg_per_unit != 0.0f);
 } // namespace mib::config
