@@ -41,27 +41,22 @@ constexpr float battery_percent_at(std::span<const BatteryCurvePoint> curve, flo
   if (volts <= curve.front().volts) {
     return curve.front().percent;
   }
-  for (size_t i = 1; i < curve.size(); i++) {
-    if (volts <= curve[i].volts) {
-      const auto &low = curve[i - 1];
-      const auto &high = curve[i];
-      const float t = (volts - low.volts) / (high.volts - low.volts);
-      return low.percent + t * (high.percent - low.percent);
-    }
+  const auto high = std::find_if(curve.begin() + 1, curve.end(),
+                                 [volts](const BatteryCurvePoint &p) { return volts <= p.volts; });
+  if (high == curve.end()) {
+    return curve.back().percent;
   }
-  return curve.back().percent;
+  const auto &low = *(high - 1);
+  const float t = (volts - low.volts) / (high->volts - low.volts);
+  return low.percent + t * (high->percent - low.percent);
 }
 
 /// @brief How many of `curve`'s points lie above `empty_volts`: battery_curve_floored()'s size
 /// is this plus one.
 constexpr size_t battery_points_above(std::span<const BatteryCurvePoint> curve, float empty_volts) {
-  size_t count = 0;
-  for (const auto &point : curve) {
-    if (point.volts > empty_volts) {
-      count++;
-    }
-  }
-  return count;
+  return static_cast<size_t>(
+      std::count_if(curve.begin(), curve.end(),
+                    [empty_volts](const BatteryCurvePoint &p) { return p.volts > empty_volts; }));
 }
 
 /// @brief `curve` with its bottom moved up to `empty_volts`: that voltage reads 0 %, the last
