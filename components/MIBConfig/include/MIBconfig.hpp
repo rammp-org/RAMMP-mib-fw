@@ -614,15 +614,16 @@ inline constexpr SeatGeometry seat_geometry{
 /// To calibrate one leg: in the control panel's Calibration tab, lift its clamp, jog it to each
 /// mechanical end and note the counts, then save them as its range. Then set the two angles
 /// here: the arm angle at the lower count and at the higher count.
-// TODO(bench): the ends are assumed to be the URDF arm limits (±45°), with the lower count at
-// the seat-low end. Measure each arm's angle at both ends (an inclinometer on the arm, 0° as
-// in the URDF) and check which end has the lower count.
+// Measured on the chair at both range ends (tape-measured pivot and axle heights above the
+// floor, chassis tilt from a digital protractor): seat lowest at ML's higher count, MR's and RC's
+// lower counts; seat highest at the other ends. The model's pitch at both ends is within ~1° of
+// the measured tilt.
 inline constexpr SeatLegCalibration seat_leg_calibration{
-    .main_left = {.arm_deg_at_min_counts = 45.0f, .arm_deg_at_max_counts = -45.0f},
-    .main_right = {.arm_deg_at_min_counts = 45.0f, .arm_deg_at_max_counts = -45.0f},
-    .rear_caster = {.arm_deg_at_min_counts = -45.0f, .arm_deg_at_max_counts = 45.0f},
-    // TODO(bench): confirm where the main legs' encoders sit.
-    .main_leg_encoder_on_actuator = true,
+    .main_left = {.arm_deg_at_min_counts = -35.6f, .arm_deg_at_max_counts = 0.5f},
+    .main_right = {.arm_deg_at_min_counts = 0.5f, .arm_deg_at_max_counts = -35.6f},
+    .rear_caster = {.arm_deg_at_min_counts = -18.1f, .arm_deg_at_max_counts = 23.9f},
+    // The main legs' encoders sit on the swing-arm pivot: counts are linear in arm angle.
+    .main_leg_encoder_on_actuator = false,
 };
 
 /// @brief How often the seat task checks for a new seat target and, while the seat legs move,
