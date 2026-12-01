@@ -8,9 +8,11 @@
 #include <string>
 #include <vector>
 
+#include "MIBconfig.hpp"
 #include "arbiter.hpp"
 #include "arbitration_server.hpp"
 #include "base_component.hpp"
+#include "battery_gauge.hpp"
 #include "bsp.hpp"
 #include "diff_drive_odometry.hpp"
 #include "drive_controller.hpp"
@@ -269,7 +271,8 @@ private:
 
   /// Publish /base/battery_state: the lowest voltage of the controllers whose last read was
   /// answered within mib::config::battery_stale_after. Nothing while there is none, so ROS sees
-  /// the topic go quiet rather than a stale voltage.
+  /// the topic go quiet rather than a stale voltage. The percentage is battery_gauge_'s, from
+  /// the readings at rest (mib::config::battery_curve).
   /// \note Runs on the publication task.
   void publish_battery_state();
 
@@ -441,8 +444,20 @@ private:
   };
   std::vector<BatteryReading> battery_readings_; ///< One per controller; battery_mutex_.
   mutable std::mutex battery_mutex_;             ///< Leg task writes, publication task reads.
+  /// The lowest reading answered within battery_stale_after (the controllers share the
+  /// battery, and wiring drop only lowers what one sees), or null. Hold battery_mutex_.
+  const BatteryReading *
+  lowest_fresh_battery_reading(std::chrono::steady_clock::time_point now) const;
+  /// Charge from the lowest fresh readings, at rest or not; battery_mutex_.
+  mib::BatteryGauge battery_gauge_{{.curve = mib::config::battery_curve,
+                                    .window = mib::config::battery_median_window,
+                                    .hold = mib::config::battery_rest_hold}};
+  /// Last time a leg moved or a drive board drew current (battery_rest_after). Leg task and
+  /// RTPS task; atomic.
+  std::atomic<std::chrono::steady_clock::rep> battery_load_seen_{0};
   std::chrono::steady_clock::time_point battery_last_read_{}; ///< Leg task only.
   size_t battery_read_index_{0};                              ///< Leg task only.
+  float battery_logged_percent_{-1.0f}; ///< Charge last logged, -1 = none; leg task only.
   std::unique_ptr<espp::Publisher<rammp::BatteryState>>
       battery_publisher_; ///< /base/battery_state.
 };

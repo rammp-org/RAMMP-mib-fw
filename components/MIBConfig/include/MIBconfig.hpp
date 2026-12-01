@@ -6,7 +6,9 @@
 #include <cstdint>
 
 #include "arbiter.hpp"
+#include "battery_gauge.hpp"
 #include "driver/gpio.h"
+#include "messages/battery_message.hpp"
 
 namespace mib::config {
 
@@ -339,6 +341,62 @@ inline constexpr auto battery_retry_after = std::chrono::seconds{30};
 /// @brief A reading older than this is not published: /base/battery_state goes quiet rather than
 /// repeat it. Longer than any leg move (homing allows 60 s), during which reads are skipped.
 inline constexpr auto battery_stale_after = std::chrono::seconds{90};
+
+/// @brief The chair battery, from the manufacturer listing (VISET 48V 20Ah 13S6P, charger
+/// 54.6V): a 48 V nominal, 20 Ah lithium-ion e-bike pack, 13 cells in series by 6 in parallel,
+/// a 30 A BMS, charged to 54.6 V (4.20 V a cell) at 2 A in about 8 h.
+/// /base/battery_state reports its technology (LION) and design capacity from these.
+inline constexpr std::uint8_t battery_technology = rammp::kPowerSupplyTechnologyLion;
+inline constexpr float battery_design_capacity_ah = 20.0f;
+
+/// @brief The chair battery's voltage-to-charge curve, for /base/battery_state's percentage.
+///
+/// A generic resting-voltage curve for NMC-type lithium-ion cells, per cell, times the
+/// pack's 13 in series, so each point reads against the datasheet's cell voltages. Full is the
+/// charger's 4.20 V a cell (54.6 V). Empty is ASSUMED at 3.00 V a cell (39.0 V): the BMS's
+/// cutoff is not in the listing. The curve is steep below 3.45 V a cell (5 %), so an empty
+/// point anywhere in 3.0..3.2 V moves the readout only in the last few percent.
+///
+/// The curve is generic, not measured on this pack, so the middle of it may be off by several
+/// percent. To replace it: any table of rested pack voltage (ascending) against charge works,
+/// as many points as needed; the gauge interpolates linearly and clamps below the first point
+/// and above the last. Best is one measured on this pack: charge it full, let it rest an hour,
+/// then log /base/battery_state through a full discharge at a steady load and read the
+/// voltage at each 10 % of the 20 Ah used.
+inline constexpr float battery_series_cells = 13.0f;
+inline constexpr std::array<BatteryCurvePoint, 12> battery_curve{{
+    {battery_series_cells * 3.00f, 0.0f},
+    {battery_series_cells * 3.45f, 5.0f},
+    {battery_series_cells * 3.55f, 10.0f},
+    {battery_series_cells * 3.62f, 20.0f},
+    {battery_series_cells * 3.67f, 30.0f},
+    {battery_series_cells * 3.72f, 40.0f},
+    {battery_series_cells * 3.77f, 50.0f},
+    {battery_series_cells * 3.84f, 60.0f},
+    {battery_series_cells * 3.92f, 70.0f},
+    {battery_series_cells * 4.00f, 80.0f},
+    {battery_series_cells * 4.08f, 90.0f},
+    {battery_series_cells * 4.20f, 100.0f},
+}};
+static_assert(battery_curve_valid(battery_curve),
+              "battery_curve: volts must rise, percent must not fall and stay in 0..100");
+
+/// @brief A battery reading counts as at rest once no drive board and no leg has drawn
+/// current for this long: the voltage has come back up from the sag. While it has not,
+/// the charge holds what the last readings at rest said.
+inline constexpr auto battery_rest_after = std::chrono::seconds{20};
+
+/// @brief A drive board (any rammp::kAxes axis) draws current while its velocity or its
+/// torque current is above these.
+inline constexpr float battery_load_velocity_radps = 0.2f;
+inline constexpr float battery_load_current_a = 2.0f;
+
+/// @brief The charge is the median of this many readings at rest (one a second, so ~15 s).
+inline constexpr std::size_t battery_median_window = 15;
+
+/// @brief Driving this long with no pause of battery_rest_after, the charge stops holding and
+/// follows the median of the readings under load: low by the sag, but not stale.
+inline constexpr auto battery_rest_hold = std::chrono::minutes{10};
 
 /// @brief The legs whose joint is positioned by a linear actuator (an EHA) on one channel of
 /// a Basicmicro MCP266. This chair has no powered casters (no node 1 on its bus).
