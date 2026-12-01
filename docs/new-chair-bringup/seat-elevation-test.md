@@ -31,3 +31,16 @@ The deployed gen_1_5 configuration on December 1 uses planar `odom → base_link
 Leave `MIB_SEAT_TF` off on snorlax until the chair calibration, fixed carriage positions and chassis-to-arm transform are verified. For the paired migration, configure a separate chair build with `-DMIB_SEAT_TF=ON` and replace the gen_1_5 floor-referenced arm offset with the measured rigid transform from the chassis origin to the arm mount. In a level reference pose its z is floor-to-arm height minus floor-to-chassis height. Preserve the measured mounting orientation and horizontal offsets. Switch firmware and robot description together and remove any competing publisher for the same child frame.
 
 With the option enabled, the MIB sends planar wheel odometry to both `/base/odom` and `odom → base_footprint`, with matching child frames. The same MIB TF publisher sends `base_footprint → base_link` when the calibrated ML/MR/RC solution advances. Its z is absolute chassis-origin height in metres. Nose-up gives negative ROS pitch and left-up gives positive roll. Check that the chassis transform advances with the wheels stationary, carries the oldest contributing encoder timestamp, and stops advancing during loss of any required leg sample. Inspect transform timestamps because TF listeners may retain their last sample. To revert, restore the original robot description together with the default firmware build.
+
+## December 1 stationary chair check
+
+The MIB on snorlax’s chair LAN started on firmware `47a0769` in `ota_1`. The test firmware `2e9af68` ran in `ota_0`. MR and ML retained NVS ranges 57,500–64,500 and 55,000–61,500 respectively. Each main-leg channel reported disabled drive, zero PWM and zero current in 50 direct samples. Both drive-wheel boards initially reported `DRV_FAULT`; neither received wheel-drive or fault-clear commands from the tester.
+
+The caster MCP timed out at node 10 and answered device type and position reads at node 1. Both channels reported statusword `0x0840` (switch-on disabled, internal limit active). The MCP’s position PID record and its software-limit object agreed on the stored limits.
+
+| Node 1 channel | Counts at rest (260 samples) | Stored lower / upper limit | Largest successive change | PWM / current |
+|---|---:|---:|---:|---:|
+| M1 | 11,227–11,229 | 11,500 / 22,000 | 1 count | 0 / 0 A |
+| M2, configured rear caster | 11,894–11,898 | 12,000 / 24,500 | 1 count | 0 / 0 A |
+
+The MIB reported an RC application range of 0–0 and RC remained uncommissioned. The stored MCP limits and the observed rest counts cannot establish the encoder count at a known arm angle. Physical linkage identification, the low-end reference and clearance still require an operator observation. This capture contains stationary feedback only. [Caster feedback trace](data/2026-12-01-caster-rest.csv)
