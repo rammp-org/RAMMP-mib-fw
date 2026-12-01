@@ -30,6 +30,8 @@ constexpr int32_t kStillCounts = 3;
 constexpr auto kStillTime = 500ms;
 /// A joint not arrived this long after its last setpoint is released where it stalled.
 constexpr auto kStallRelease = 3s;
+/// Tries at stop()'s disable before it gives up: a stop must not fail on one lost frame.
+constexpr int kStopAttempts = 8;
 /// The trajectory never advances by more than this per step, so a stalled poll (the bus
 /// waited on a silent controller) does not jump the setpoint when it resumes.
 constexpr auto kTrajectoryMaxStep = 100ms;
@@ -626,8 +628,8 @@ bool Actuator::step_trajectory() {
     } else {
       t.velocity = direction * std::min(toward + accel * dt, cruise);
     }
-    t.setpoint += t.velocity * dt;
-    // t.setpoint = t.target; // by pass the trajectory integration and go straight to the target
+    // t.setpoint += t.velocity * dt;
+    t.setpoint = t.target; // by pass the trajectory integration and go straight to the target
     const double left = (t.target - t.setpoint) * direction;
     if (left <= 0.0 || (std::fabs(t.velocity) < 1.0 && std::fabs(left) < 1.0)) {
       t.setpoint = t.target;
@@ -773,14 +775,17 @@ bool Actuator::poll() {
       return false;
     }
     std::lock_guard<std::mutex> state_lock(state_mutex_);
-    watching_ = true;
+    // Only an arrived joint is kept on its target. A stalled one is left released: its loop
+    // could not close, and re-enabling it to correct drift starts it again (a leg that
+    // oscillated kept being restarted this way).
+    watching_ = arrived;
     rest_position_ = here;
   }
   if (arrived) {
     logger_.info("{}: arrived at {}, motor released", config_.name, here);
   } else {
     logger_.warn("{}: stalled at {}, {} counts short of {}, {} s after the last setpoint: "
-                 "motor released (the loop cannot close that; tune it)",
+                 "motor released and left released (the loop cannot close that; tune it)",
                  config_.name, here, target - here, target,
                  std::chrono::duration_cast<std::chrono::seconds>(kStallRelease).count());
   }
@@ -833,24 +838,39 @@ bool Actuator::increment() { return jog(config_.jog_step); }
 bool Actuator::decrement() { return jog(-config_.jog_step); }
 
 bool Actuator::stop() {
-  if (!check_online()) {
-    return false;
-  }
-  std::error_code ec;
-  bool ok;
+  // End the move first, so poll() streams nothing more, releases nothing and corrects nothing.
   {
-    std::lock_guard<std::mutex> lock(mcp_mutex_);
-    auto *drive = mcp_.drive(config_.axis);
-    ok = drive != nullptr && drive->quick_stop(ec);
-  }
-  note_result(ok, ec, "stop");
-  if (ok) {
-    // Whoever stopped it wants it still: no more setpoints, no release to finish, no
-    // drift to correct.
     std::lock_guard<std::mutex> lock(state_mutex_);
     trajectory_.active = false;
     pending_release_ = false;
     watching_ = false;
+  }
+  if (!check_online()) {
+    return false;
+  }
+  // Disable voltage, whatever state the drive is in: the motor stops driving and the leg
+  // stays where it is (the actuators cannot be back-driven). Not a quick stop, which keeps
+  // the loop closed on its target; a loop that oscillates would go on oscillating.
+  std::error_code ec;
+  bool ok = false;
+  {
+    std::lock_guard<std::mutex> lock(mcp_mutex_);
+    auto *drive = mcp_.drive(config_.axis);
+    for (int attempt = 0; drive != nullptr && attempt < kStopAttempts && !ok; ++attempt) {
+      ec.clear();
+      ok = drive->set_controlword(espp::detail::ds402::CW_DISABLE_VOLTAGE, ec);
+    }
+    // The next move enables the drive before it writes its target: leave this target where
+    // the leg is, so the stopped move does not run on for that moment.
+    int32_t here = 0;
+    std::error_code target_ec;
+    if (ok && read_position_locked(here, target_ec)) {
+      drive->set_target_position(here, target_ec);
+    }
+  }
+  note_result(ok, ec, "stop");
+  if (ok) {
+    logger_.warn("{}: stopped, motor released", config_.name);
   }
   return ok;
 }

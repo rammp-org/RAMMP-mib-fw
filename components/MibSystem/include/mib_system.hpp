@@ -215,9 +215,13 @@ private:
   /// Handle a seat control command. ELEVATION is solved for a level seat into leg counts and
   /// queued for the seat task; the other axes are still placeholders.
   /// \param command The requested seat axis and target position.
+  /// \param allow_tilt_back Testing only (the control panel): an elevation a level seat cannot
+  ///        reach is solved with the smallest tilt back that reaches it, up to
+  ///        mib::config::seat_test_max_tilt_back_deg.
   /// \note Runs on an RTPS receive thread - return quickly, do not block.
   /// \return False if the command was refused: not IDLE, or an elevation the legs cannot reach.
-  bool handle_seat_control_command(const rammp::SeatCommand &command);
+  bool handle_seat_control_command(const rammp::SeatCommand &command,
+                                   bool allow_tilt_back = false);
 
   /// The seat legs' map, from MIBconfig.hpp's geometry and calibration and each leg's
   /// calibrated range. Empty if the legs are not up or the calibration is invalid, with the
@@ -287,6 +291,8 @@ private:
   /// \note Blocks for the CAN exchanges. Accepted in IDLE.
   /// \return False if refused, or if the controller did not take the clamp change.
   bool set_leg_calibration(uint8_t leg, bool on, std::string &why);
+  /// One leg's position-loop gains as its controller holds them, as JSON (LEG_PID_REPLY).
+  bool read_leg_pid(uint8_t leg, std::string &json, std::string &why);
 
   /// Handle a push-assist handle force command.
   void handle_push_assist_force(const rammp::HandleForce &force);
@@ -352,7 +358,8 @@ private:
   std::atomic<bool> error_reported_{false};    ///< This stay in ERROR has been logged.
   std::chrono::steady_clock::time_point estop_hold_until_{}; ///< End of the ESTOP hold; default = no hold (boot latch). State task only.
   std::chrono::steady_clock::time_point estop_last_clear_attempt_{}; ///< Last start_clear_attempt(). State task only.
-  bool estop_actuators_stopped_{false};        ///< The leg actuators were quick-stopped for this ESTOP. State task only.
+  std::array<bool, mib::config::leg_count> estop_leg_stopped_{}; ///< Legs released for this ESTOP. State task only.
+  bool estop_stop_warned_{false}; ///< A leg's refused stop was logged this ESTOP. State task only.
   std::atomic<rammp::DriveProfile> drive_profile_{rammp::DriveProfile::NORMAL}; ///< Active drive profile.
   rammp::SeatState seat_state_{};                ///< Placeholder for the current seat position.
   mutable std::mutex seat_state_mutex_;        ///< Protects seat state across RTPS and publish tasks.

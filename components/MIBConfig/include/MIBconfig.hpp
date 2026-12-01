@@ -206,10 +206,6 @@ inline constexpr DriveProfileConfig drive_profile_high{
     .max_angular_acceleration_radps2 = 4.0f,
 };
 
-/// @brief After an e-stop quick-stops the leg actuators, how long to let the stop ramp
-/// settle before each leg's position is read and commanded as its new target.
-inline constexpr std::chrono::milliseconds estop_leg_settle{250};
-
 /// @brief CAN bus to the MCP266 motor controllers (TWAI peripheral).
 inline constexpr int can_tx_gpio = 17;
 inline constexpr int can_rx_gpio = 16;
@@ -263,9 +259,10 @@ struct ActuatorConfig {
 // installation. The carriages carry incremental (AB) optical encoders on the rail and
 // limit switches: homed against the switch at min every boot, or restored from the
 // position saved while running.
+// TEMP(bench): casters on node 10 on this chair; the real chair uses node 1. Revert before merging.
 inline constexpr ActuatorConfig actuators[leg_count] = {
-    {Leg::FRONT_CASTER, "FC", 1, 0, 0, 4095, 500, 500, 500, 50, 200, false, false, 0, 0},
-    {Leg::REAR_CASTER, "RC", 1, 1, 0, 4095, 500, 500, 500, 50, 200, false, false, 0, 0},
+    {Leg::FRONT_CASTER, "FC", 10, 0, 0, 4095, 500, 500, 500, 50, 200, false, false, 0, 0},
+    {Leg::REAR_CASTER, "RC", 10, 1, 0, 4095, 500, 500, 500, 50, 200, false, false, 0, 0},
     {Leg::MAIN_LEFT, "ML", 3, 1, 0, 4095, 500, 500, 500, 50, 200, false, false, 0, 0},
     {Leg::MAIN_RIGHT, "MR", 3, 0, 0, 4095, 500, 500, 500, 50, 200, false, false, 0, 0},
     {Leg::LEFT_CARRIAGE, "LCarr", 2, 0, 0, 20000, 500, 500, 500, 50, 200, true, true, -1, 0},
@@ -381,16 +378,22 @@ inline constexpr SeatGeometry seat_geometry{
 /// To calibrate one leg: in the control panel's Calibration tab, lift its clamp, jog it to each
 /// mechanical end and note the counts, then save them as its range. Then set the two angles
 /// here: the arm angle at the lower count and at the higher count.
-// TODO(bench): the ends are assumed to be the URDF arm limits (±45°), with the lower count at
-// the seat-low end. Measure each arm's angle at both ends (an inclinometer on the arm, 0° as
-// in the URDF) and check which end has the lower count.
+// Measured on the chair at both range ends (tape-measured pivot and axle heights above the
+// floor, chassis tilt from a digital protractor): seat lowest at ML's higher count, MR's and RC's
+// lower counts; seat highest at the other ends. The model's pitch at both ends is within ~1° of
+// the measured tilt.
 inline constexpr SeatLegCalibration seat_leg_calibration{
-    .main_left = {.arm_deg_at_min_counts = 45.0f, .arm_deg_at_max_counts = -45.0f},
-    .main_right = {.arm_deg_at_min_counts = 45.0f, .arm_deg_at_max_counts = -45.0f},
-    .rear_caster = {.arm_deg_at_min_counts = -45.0f, .arm_deg_at_max_counts = 45.0f},
-    // TODO(bench): confirm where the main legs' encoders sit.
-    .main_leg_encoder_on_actuator = true,
+    .main_left = {.arm_deg_at_min_counts = -35.6f, .arm_deg_at_max_counts = 0.5f},
+    .main_right = {.arm_deg_at_min_counts = 0.5f, .arm_deg_at_max_counts = -35.6f},
+    .rear_caster = {.arm_deg_at_min_counts = -18.1f, .arm_deg_at_max_counts = 23.9f},
+    // The main legs' encoders sit on the swing-arm pivot: counts are linear in arm angle.
+    .main_leg_encoder_on_actuator = false,
 };
+
+/// @brief Testing only: the most an elevation from the control panel with "allow tilt back"
+/// may tilt the seat back (front up) to reach a height a level seat cannot. The smallest tilt
+/// that reaches it is used. Elevation commands over RTPS are always level.
+inline constexpr float seat_test_max_tilt_back_deg = 12.0f;
 
 /// @brief How often the seat task checks for a new seat target and, while the seat legs move,
 /// reports where the seat is.

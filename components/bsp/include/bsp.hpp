@@ -136,7 +136,7 @@ public:
   /// @brief The actuator of one leg. Only valid after init_actuators().
   Actuator &actuator(config::Leg leg) { return *actuators_[static_cast<size_t>(leg)]; }
 
-  /// @brief Quick-stop every actuator. Continues past failures.
+  /// @brief Stop every actuator (Actuator::stop(): disable voltage). Continues past failures.
   /// @return True if every actuator accepted the stop.
   bool stop_all_actuators();
 

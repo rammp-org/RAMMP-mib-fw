@@ -88,7 +88,7 @@ public:
     /// controller's trajectory maths overflow and the motion stutter, so the approach is
     /// commanded in segments of this many counts, re-issued until the switch stops it.
     int32_t segment{50000};
-    /// Polled during the approach; returning true aborts homing with a quick stop.
+    /// Polled during the approach; returning true aborts homing with stop().
     std::function<bool()> cancel{};
   };
 
@@ -161,7 +161,9 @@ public:
   /// which ends a move in progress without leaving its target in the controller (unlike
   /// stop()).
   bool jog(int32_t delta);
-  bool stop();                          ///< CiA 402 quick stop; the next move re-enables.
+  /// Ends any move and disables voltage: the motor stops driving and the leg stays where it
+  /// is. The controller target is set to the position, so the next move starts from there.
+  bool stop();
   /// The move engine; call it every few tens of milliseconds, only while the joint may
   /// move (the owner's IDLE), from a task that may block on CAN. While a move is in
   /// progress each call advances the trapezoid and sends the next setpoint (a few SDOs).
@@ -174,7 +176,8 @@ public:
   /// not a reason to keep it humming). The resting joint is then watched at a slow rate:
   /// if the count moves more than `tolerance` from where it came to rest (load, a shock
   /// absorber in the linkage, a bump), the joint is moved back to its target and
-  /// released again, at most once a second. A quick stop, calibration mode or a
+  /// released again, at most once a second; a joint released because it stalled is
+  /// not watched. stop(), calibration mode or a
   /// rewritten encoder count ends the watch; the next move restarts it. No bus traffic
   /// while there is nothing to do. False only on a bus failure.
   bool poll();
@@ -285,7 +288,7 @@ private:
   /// controller has lost it (a reset), in which case initialize() is re-run.
   bool verify_limits();
   bool do_move(int32_t counts, const Profile &profile, bool jog = false);
-  /// Leave "quick stop active" (where stop() parks the drive), which the standard enable
+  /// Leave "quick stop active" (a drive left there by another tool or an older image), which the standard enable
   /// sequence cannot exit: first try to re-enable in place (holds position), else disable
   /// voltage (coasts) so the enable sequence can start from "switch on disabled".
   bool release_quick_stop();

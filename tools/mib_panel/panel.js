@@ -513,7 +513,7 @@ $('seatGrid').innerHTML = SEAT_AXES.map(s => `<div class="ax-panel" data-seat="$
   <button class="ax-btn" data-jog="1" disabled>+ ${s.step}</button><button class="ax-btn primary" data-send disabled>Move</button></div></div>`).join('');
 for (const card of $('seatGrid').children) {
   const s = SEAT_AXES[+card.dataset.seat], tgt = card.querySelector('[data-target]'), sl = card.querySelector('[data-slider]');
-  const send = async v => { v = Math.max(s.min, Math.min(s.max, v)); tgt.value = v; sl.value = v; try { await link.seat(s.id, v); } catch (e) { toast(`${s.label}: ${e.message}`, 'err'); } };
+  const send = async v => { v = Math.max(s.min, Math.min(s.max, v)); tgt.value = v; sl.value = v; try { await link.seat(s.id, v, s.key === 'elevation' && $('seatTiltBack').checked); } catch (e) { toast(`${s.label}: ${e.message}`, 'err'); } };
   sl.oninput = () => { tgt.value = sl.value; };
   sl.onchange = () => link && send(+sl.value);
   card.querySelector('[data-send]').onclick = () => send(+tgt.value);
@@ -633,6 +633,26 @@ function startJog(leg, sign, btn) {
   const send = () => link.legJog(leg, sign * calStep()).catch(err => { toast(`${legNames[leg]}: ${err.message}`, 'err'); stopJog(false); });
   btn.classList.add('active'); calJog = { leg, btn, timer: setInterval(send, 200) }; send();
 }
+// Position-loop gains: read on request, one leg at a time (seven SDOs each).
+$('pidRead').onclick = async () => {
+  if (!link) return toast('Connect to the MIB first', 'err');
+  const legs = (status && status.legs) || [], tb = $('pidTable').querySelector('tbody'), btn = $('pidRead');
+  if (!legs.length) return toast('The MIB reports no leg actuators', 'err');
+  btn.disabled = true; $('pidNote').textContent = 'Reading…';
+  const fmt = v => (Math.round(v * 1000) / 1000).toString();
+  tb.innerHTML = legs.map((l, i) => `<tr data-leg="${i}"><td><b>${l.name}</b></td><td class="ax-mono" colspan="5">…</td></tr>`).join('');
+  for (let i = 0; i < legs.length; i++) {
+    const tr = tb.children[i];
+    try {
+      const g = await link.legPid(i);
+      tr.innerHTML = `<td><b>${g.name}</b></td><td class="ax-mono">${fmt(g.p)}</td><td class="ax-mono">${fmt(g.i)}</td><td class="ax-mono">${fmt(g.d)}</td><td class="ax-mono">${g.max_i}</td><td class="ax-mono">${g.deadzone}</td>`;
+    } catch (err) {
+      tr.innerHTML = `<td><b>${legs[i].name}</b></td><td colspan="5"><span class="ax-status critical">${err.message}</span></td>`;
+    }
+  }
+  btn.disabled = false; $('pidNote').textContent = `Read ${new Date().toLocaleTimeString()}`;
+};
+
 function renderCalibration(s) {
   const legs = s.legs || [], tb = $('calTable').querySelector('tbody');
   const canJog = link && s.state === 'IDLE' && !s.estop.latched;

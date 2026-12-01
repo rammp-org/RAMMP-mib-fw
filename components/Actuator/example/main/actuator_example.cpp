@@ -12,7 +12,7 @@
 ///   rel <delta>           move by a signed number of counts
 ///   inc / dec             move one jog step
 ///   wait                  block until the drive reports target reached (any key cancels)
-///   stop                  quick stop
+///   stop                  stop: disable voltage, the leg stays put
 ///   clear                 clear a latched fault / limit / E-stop on the controller
 ///   flags                 the controller's own status flags (Basicmicro command 90)
 ///   sdor <index> <sub> <bytes>          raw SDO read (index in decimal or 0x hex)
@@ -26,7 +26,7 @@
 ///
 ///   Homing (incremental encoder, every boot; only with kHomingRequired):
 ///   home                  drive into the limit switch and install the home count (any key
-///                         cancels with a quick stop)
+///                         cancels with stop)
 ///   restore               install the position saved on a previous run
 ///   save                  save the current position now
 ///   setenc <counts>       write the controller's encoder count directly
@@ -364,7 +364,7 @@ std::unique_ptr<cli::Menu> build_menu() {
   menu->Insert("wait", [](std::ostream &out) { wait_for_target(out); },
                "Block until the drive reports target reached");
   menu->Insert("stop", [](std::ostream &out) { report(out, actuator->stop(), "stop"); },
-               "Quick stop");
+               "Stop: disable voltage, the leg stays put");
   menu->Insert("clear", [](std::ostream &out) { report(out, actuator->clear_faults(), "clear"); },
                "Clear a latched fault, limit or E-stop on the controller");
   // Raw object access for experiments the Actuator API does not cover (profile type,

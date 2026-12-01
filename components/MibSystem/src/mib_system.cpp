@@ -627,7 +627,8 @@ void MibSystem::leave_push_assist_if_lapsed() {
   logger_.warn("Handle forces went quiet: leaving PUSH_ASSIST - back to IDLE");
 }
 
-bool MibSystem::handle_seat_control_command(const rammp::SeatCommand &command) {
+bool MibSystem::handle_seat_control_command(const rammp::SeatCommand &command,
+                                            bool allow_tilt_back) {
   if (state_.load() != SystemState::IDLE) {
     logger_.warn("Ignoring seat control command while system is not IDLE");
     return false;
@@ -641,13 +642,28 @@ bool MibSystem::handle_seat_control_command(const rammp::SeatCommand &command) {
     if (!map) {
       return false;
     }
-    elevation_target = map->counts_for({.pitch_deg = 0.0f,
-                                        .roll_deg = 0.0f,
-                                        .elevation_mm = command.target,
-                                        .translation_mm = 0.0f});
+    auto solve = [&](float pitch_deg) {
+      return map->counts_for({.pitch_deg = pitch_deg,
+                              .roll_deg = 0.0f,
+                              .elevation_mm = command.target,
+                              .translation_mm = 0.0f});
+    };
+    elevation_target = solve(0.0f);
+    // Testing: the smallest tilt back that reaches the height, in steps of a quarter degree.
+    constexpr float kTiltStepDeg = 0.25f;
+    for (float pitch = kTiltStepDeg; allow_tilt_back && !elevation_target &&
+                                     pitch <= mib::config::seat_test_max_tilt_back_deg;
+         pitch += kTiltStepDeg) {
+      elevation_target = solve(pitch);
+      if (elevation_target) {
+        logger_.warn("Seat elevation {} mm: out of reach level; tilted back {:.2f} deg (testing)",
+                     command.target, pitch);
+      }
+    }
     if (!elevation_target) {
-      logger_.warn("Seat elevation {} mm refused: no leg position reaches it with a level seat",
-                   command.target);
+      logger_.warn("Seat elevation {} mm refused: no leg position reaches it with a level seat{}",
+                   command.target,
+                   allow_tilt_back ? " or tilted back up to the testing limit" : "");
       return false;
     }
   }
@@ -855,6 +871,10 @@ void MibSystem::log_seat_position(const char *what) {
 }
 
 void MibSystem::publish_joint_states() {
+  // The seat task starts before Ethernet and RTPS; the publisher exists once this is set.
+  if (!endpoints_ready_.load()) {
+    return;
+  }
   std::array<int32_t, 3> counts{};
   bool read_ok = true;
   for (size_t i = 0; i < kSeatLegs.size() && read_ok; i++) {
@@ -948,6 +968,27 @@ bool MibSystem::jog_leg(uint8_t leg, int32_t delta, std::string &why) {
     why = std::string(actuator.name()) + " refused the jog: see the log";
     return false;
   }
+  return true;
+}
+
+bool MibSystem::read_leg_pid(uint8_t leg, std::string &json, std::string &why) {
+  if (!mib_.actuators_ready()) {
+    why = "leg actuators are not up (CAN)";
+    return false;
+  }
+  if (leg >= mib::config::leg_count) {
+    why = "no such leg";
+    return false;
+  }
+  auto &actuator = mib_.actuator(static_cast<mib::config::Leg>(leg));
+  mib::Actuator::PositionPid pid{};
+  if (!actuator.read_position_pid(pid)) {
+    why = std::string(actuator.name()) + " did not answer the gain read: see the log";
+    return false;
+  }
+  json = fmt::format("{{\"leg\":{},\"name\":\"{}\",\"p\":{:.4f},\"i\":{:.4f},\"d\":{:.4f},"
+                     "\"max_i\":{},\"deadzone\":{}}}",
+                     leg, actuator.name(), pid.p, pid.i, pid.d, pid.max_i, pid.deadzone);
   return true;
 }
 
@@ -1772,52 +1813,27 @@ void MibSystem::enter_calibrate() {
 void MibSystem::run_estop_step() {
   if (!latch_.is_active()) {
     state_.store(SystemState::IDLE);
-    estop_actuators_stopped_ = false;
+    estop_leg_stopped_ = {};
+    estop_stop_warned_ = false;
     arbiter_.estop_clear(); // to "no owner": the Jetson must acquire again
     publish_control_status();
     logger_.info("E-stop: latch cleared - back to IDLE (drive must be re-enabled)");
     return;
   }
-  // Once per ESTOP: every leg this boot has commanded is quick-stopped, and once the ramp
-  // has settled, where it stopped becomes its target. The quick stop alone leaves the
-  // profile target in the controller, and the leg carries on to it as soon as the drive is
-  // enabled again (seen on the bench); the move to its own position replaces that target.
-  // Only commanded legs: a drive that was never enabled refuses the quick stop, and the
-  // boot latch puts every boot through here. Here rather than in enter_estop(), which runs
-  // on callers that must not block on CAN.
-  if (!estop_actuators_stopped_) {
-    estop_actuators_stopped_ = true;
-    if (mib_.actuators_ready()) {
-      std::array<bool, mib::config::leg_count> stopped{};
-      for (size_t i = 0; i < mib::config::leg_count; i++) {
-        auto &actuator = mib_.actuator(static_cast<mib::config::Leg>(i));
-        // Only legs whose drive is enabled: one never commanded, or one Actuator::poll()
-        // released after it arrived, is already still, and refuses the quick stop.
-        mib::Actuator::DriveState drive_state{};
-        if (!actuator.last_target() || !actuator.get_drive_state(drive_state) ||
-            drive_state != mib::Actuator::DriveState::OperationEnabled) {
-          continue;
-        }
-        stopped[i] = actuator.stop();
-        if (!stopped[i]) {
-          logger_.warn("E-stop: {} did not accept the quick stop", actuator.name());
-        }
+  // Every leg this boot has commanded is stopped: Actuator::stop() disables voltage, so the
+  // motor stops driving whatever its loop was doing, and the leg stays where it is (the
+  // actuators cannot be back-driven). Not held on a target: a loop that oscillates would go
+  // on oscillating. A leg whose controller did not acknowledge is tried again every step.
+  // Here rather than in enter_estop(), which runs on callers that must not block on CAN.
+  if (mib_.actuators_ready()) {
+    for (size_t i = 0; i < mib::config::leg_count; i++) {
+      auto &actuator = mib_.actuator(static_cast<mib::config::Leg>(i));
+      if (estop_leg_stopped_[i] || !actuator.last_target()) {
+        continue;
       }
-      if (std::any_of(stopped.begin(), stopped.end(), [](bool s) { return s; })) {
-        std::this_thread::sleep_for(mib::config::estop_leg_settle);
-      }
-      for (size_t i = 0; i < mib::config::leg_count; i++) {
-        if (!stopped[i]) {
-          continue;
-        }
-        auto &actuator = mib_.actuator(static_cast<mib::config::Leg>(i));
-        // A jog of 0, not an absolute move: a leg being calibrated accepts only jogs.
-        int32_t here = 0;
-        if (actuator.read_position(here) && actuator.jog(0)) {
-          logger_.info("E-stop: {} held at {}", actuator.name(), here);
-        } else {
-          logger_.warn("E-stop: {} could not be retargeted to where it stopped", actuator.name());
-        }
+      estop_leg_stopped_[i] = actuator.stop();
+      if (!estop_leg_stopped_[i] && !std::exchange(estop_stop_warned_, true)) {
+        logger_.error("E-stop: {} did not acknowledge the stop; retrying", actuator.name());
       }
     }
   }

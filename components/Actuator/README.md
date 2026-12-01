@@ -32,7 +32,7 @@ layer that wants the other meaning).
 | `move_relative(delta)` | Read the encoder, add, move |
 | `increment()`, `decrement()` | One jog step in counts |
 | `jog(delta)` | By `delta` counts from where the joint is, or on from the previous target while it still lies ahead (a held button's run of jogs adds up); the one move accepted in calibration mode. 0 retargets the joint to where it is, ending a move without a stale target |
-| `stop()` | CiA 402 quick stop; also ends the rest watch |
+| `stop()` | Disables voltage (the motor stops driving, the leg stays put) and ends the move and the rest watch |
 | `poll()` | The move engine: streams the trapezoid's setpoints, releases the drive once the joint has arrived, then keeps the resting joint within `tolerance` of its target |
 | `moving()` | A move is under way: setpoints still streaming, or the joint not yet arrived and released. No bus traffic |
 | `is_target_reached(reached)`, `get_drive_state(state)` | The controller's arrival flag and decoded CiA 402 state |
@@ -64,8 +64,10 @@ half a second later the drive is released (CiA 402 "switch on disabled": zero
 duty, no loop). The released joint is then watched
 at a slow rate: if its count leaves the target by more than `tolerance`, under
 load, through a shock absorber in the linkage or from a bump, it is moved back
-and released again, at most once a second. A quick stop, calibration mode or a
-rewritten encoder count ends the watch; the next move restarts it.
+and released again, at most once a second. A joint released because it stalled
+short of its target is not watched: its loop could not close, so it is left
+released. stop(), calibration mode or a rewritten encoder count ends the watch;
+the next move restarts it.
 
 Two actuators share one controller (its M1 and M2) through a mutex passed to
 both. A controller that stops answering is marked offline and skipped until a

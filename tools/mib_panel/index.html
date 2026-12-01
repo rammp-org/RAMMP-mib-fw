@@ -272,7 +272,8 @@ td .ax-btn { padding: 5px 8px; font-size: 10px; }
         <div class="row" style="margin-top:6px"><button class="ax-btn" id="poseFromCurrent" disabled title="Copy every leg's current position into this pose">Set from current (all legs)</button><button class="ax-btn" id="poseReset" title="Drop this browser's edits and go back to the numbers in panel.js">Reset to panel.js</button></div>
       </div>
     </div>
-    <div class="warnbox" style="margin:0 0 8px"><b>Seat axes below are a placeholder on the MIB:</b> seat commands are accepted and reported back, but nothing maps them onto the leg actuators yet (DriveController::set_seat_target).</div>
+    <div class="warnbox" style="margin:0 0 8px"><b>Only Elevation moves the seat legs</b>, with the seat level (refused if a level seat cannot reach it). The other seat axes are a placeholder on the MIB: accepted and reported back, but nothing drives them yet.</div>
+    <div class="row" style="margin:0 0 8px"><label title="The MIB refuses an elevation a level seat cannot reach. With this on, it tilts the seat back (front up) as little as reaches it, up to seat_test_max_tilt_back_deg in MIBconfig.hpp."><input type="checkbox" id="seatTiltBack"> Testing: let Elevation tilt the seat back to go higher than a level seat can</label></div>
     <div class="ax-grid seatgrid" id="seatGrid"></div>
     <div class="ax-panel chart-wrap"><h2>Seat targets</h2><div class="ax-cap">Seat position the MIB reports for each axis.</div><div class="chart" id="cSeat"></div></div>
   </section>
@@ -286,6 +287,12 @@ td .ax-btn { padding: 5px 8px; font-size: 10px; }
       <div class="row" style="margin:8px 0"><span class="ax-label">Jog step</span><input class="ax-input ax-mono" id="calStep" type="number" min="1" step="1" value="500" style="width:90px" title="Counts sent every 200 ms while a jog button is held. The jogs add up: the target runs ahead of the leg by up to ten steps, so a leg that needs a few thousand counts of error before it moves still gets going. A smaller step stops it sooner after the release."><span class="unit">counts per 200 ms while held</span></div>
       <table id="calTable"><thead><tr><th>Leg</th><th>Position</th><th>Clamp</th><th>Jog</th><th>Min</th><th>Max</th><th></th><th>State</th></tr></thead><tbody></tbody></table>
       <div class="ax-cap" id="calNote">Waiting for the MIB's status.</div>
+    </div>
+    <div class="ax-panel" style="margin:0 0 8px">
+      <h2>Position-loop gains</h2>
+      <div class="ax-cap">Each leg's position PID as its controller holds it right now, read over CAN (nothing is written). The controller reloads its own stored gains at power-up; the MIB keeps them, except that it seeds P when the stored P is 0.</div>
+      <div class="row" style="margin:8px 0"><button class="ax-btn primary" id="pidRead">Read gains</button><span class="ax-cap" id="pidNote" style="margin:0 0 0 8px"></span></div>
+      <table id="pidTable"><thead><tr><th>Leg</th><th>P</th><th>I</th><th>D</th><th>Max I</th><th>Deadzone</th></tr></thead><tbody></tbody></table>
     </div>
   </section>
 

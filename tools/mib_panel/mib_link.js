@@ -196,7 +196,7 @@ const SYS = { RESET: 0x01, INFO: 0x02, SET_BAUD: 0x03, OK: 0x81, INFO_REPLY: 0x8
 const SERIAL_FAST_BAUD = 921600;
 const MIBP = {
   OVERRIDE: 0x01, RELEASE: 0x02, TUNING: 0x03, CLEAR_FAULT: 0x04, DRIVE: 0x05, STICK: 0x06,
-  SEAT: 0x07, ESTOP: 0x08, STATUS: 0x09, LEG_MOVE: 0x0A, LEG_RANGE: 0x0B, LEG_JOG: 0x0C, LEG_CALIBRATE: 0x0D, OK: 0x81, STATUS_REPLY: 0x89, ERROR: 0x8F, ALL: 0xFF,
+  SEAT: 0x07, ESTOP: 0x08, STATUS: 0x09, LEG_MOVE: 0x0A, LEG_RANGE: 0x0B, LEG_JOG: 0x0C, LEG_CALIBRATE: 0x0D, LEG_PID: 0x0E, OK: 0x81, STATUS_REPLY: 0x89, LEG_PID_REPLY: 0x8E, ERROR: 0x8F, ALL: 0xFF,
 };
 const REQ_STATE = { DISARMED: 0, ARMED: 1, SAFE_STOP: 2, ESTOP: 3 };
 const MODE = { COAST: 0, TORQUE: 1, VELOCITY: 2, POSITION: 3, HOLD: 4 };
@@ -384,7 +384,8 @@ class MibLink {
   tune(axis, kp, ki, pll, persist) { return this.mib(MIBP.TUNING, cat(u8(axis, persist ? 1 : 0), f32s(kp, ki, pll))); }
   clearFault(axis) { return this.mib(MIBP.CLEAR_FAULT, u8(axis)); }
   drive(enable, profile) { return this.mib(MIBP.DRIVE, u8(enable ? 1 : 0, profile)); }
-  seat(axis, target) { return this.mib(MIBP.SEAT, cat(u8(axis), f32s(target))); }
+  // allowTiltBack (testing): an elevation a level seat cannot reach may tilt the seat back.
+  seat(axis, target, allowTiltBack = false) { return this.mib(MIBP.SEAT, cat(u8(axis), f32s(target), u8(allowTiltBack ? 1 : 0))); }
   // Move one leg actuator (MIBconfig.hpp Leg order) to an absolute encoder count, or by `counts` from where it is.
   legMove(leg, counts, relative = false) { const b = new Uint8Array(4); new DataView(b.buffer).setInt32(0, counts, true); return this.mib(MIBP.LEG_MOVE, cat(u8(leg, relative ? 1 : 0), b)); }
   // Install one leg's calibrated range in encoder counts: the leg clamps to it, the controller gets it, the MIB saves it.
@@ -393,6 +394,12 @@ class MibLink {
   legJog(leg, counts) { const b = new Uint8Array(4); new DataView(b.buffer).setInt32(0, counts, true); return this.mib(MIBP.LEG_JOG, cat(u8(leg), b)); }
   // Lift (on) or restore (off) one leg's range clamp on the controller, for calibration.
   legCalibrate(leg, on) { return this.mib(MIBP.LEG_CALIBRATE, u8(leg, on ? 1 : 0)); }
+  // One leg's position-loop gains, read from its controller: {leg, name, p, i, d, max_i, deadzone}.
+  async legPid(leg) {
+    const f = await this.request(M_MIB, MIBP.LEG_PID, u8(leg), [MIBP.LEG_PID_REPLY, MIBP.ERROR], 3000);
+    if (f.type === MIBP.ERROR) throw new Error(this.dec.decode(f.payload.subarray(1)));
+    return JSON.parse(this.dec.decode(f.payload));
+  }
   estop(engage) { return this.mib(MIBP.ESTOP, u8(engage ? 1 : 2)); }
 }
 

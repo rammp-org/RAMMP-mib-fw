@@ -78,8 +78,8 @@ environment deploys from `main` only).
   and the Pages workflow copies it beside the hosted page): a count to move to,
   or a delta to move by from where the leg is, delta 0 meaning the leg stays.
   **Go to Home** sends each leg of the pose its move, one `LEG_MOVE` per leg; the MIB takes a leg
-  move only when IDLE with the e-stop clear; an e-stop quick-stops the legs
-  and makes where each one stopped its target, so nothing resumes afterwards. A pose is a reference position and is shown
+  move only when IDLE with the e-stop clear; an e-stop releases the legs
+  (their motors stop driving) where they are, so nothing resumes afterwards. A pose is a reference position and is shown
   read-only; **Hold to edit poses** unlocks it for a hardware or calibration
   change (set it from the legs' current positions or type the counts) and the
   same button locks it again. The edit lives only on the page: **Export

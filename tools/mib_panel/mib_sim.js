@@ -98,7 +98,7 @@ class SimMib {
         this.stick = { x: Math.max(-1, Math.min(1, F(0))), y: Math.max(-1, Math.min(1, F(4))), until: now + 0.3 }; return;
       case MIBP.SEAT:
         if (this.state !== 1) return this.err(f.type, 'refused: seat moves only in IDLE');
-        this.seat[p[0]] = F(1); this.log(`I RAMMP_MIB: Seat control command applied: axis=${p[0]} target=${F(1)} - placeholder`); return this.ok(f.type);
+        this.seat[p[0]] = F(1); this.log(`I RAMMP_MIB: Seat control command applied: axis=${p[0]} target=${F(1)}${p[5] & 1 ? ' (tilt back allowed)' : ''} - placeholder`); return this.ok(f.type);
       case MIBP.LEG_MOVE: {
         const l = this.legs[p[0]];
         if (!l) return this.err(f.type, 'no such leg');
@@ -134,6 +134,11 @@ class SimMib {
         if (!l) return this.err(f.type, 'no such leg');
         if (this.state !== 1) return this.err(f.type, 'calibration mode changes only in IDLE');
         l.cal = p[1] !== 0; this.log(`I ${l.name}: calibration mode ${l.cal ? 'on, range clamp lifted' : 'off, range clamp restored'} from the control panel`); return this.ok(f.type, p[0]);
+      }
+      case MIBP.LEG_PID: {
+        const l = this.legs[p[0]];
+        if (!l) return this.err(f.type, 'no such leg');
+        return this.reply(MIBP.LEG_PID_REPLY, new TextEncoder().encode(JSON.stringify({ leg: p[0], name: l.name, p: 15.128, i: 0, d: 0, max_i: 0, deadzone: 0 })));
       }
       case MIBP.ESTOP:
         if (p[0] === 1) { this.estop.latched = true; this.estop.cause = 'panel'; this.log('W RAMMP_MIB: E-stop engaged from the control panel'); }
@@ -231,7 +236,7 @@ class SimMib {
     // does. The boot latch has no hold and, with no HMI here, waits for the panel's clear.
     if ((this.state === 1 || this.state === 3 || this.state === 4 || this.state === 5) && this.estop.latched) { this.state = 6; this.estopHoldUntil = now + 3; }
     if (this.state === 6 && !this.estop.latched) this.state = 1;
-    // The legs run their profile moves on the controllers: 500 counts/s toward the target; an e-stop quick-stops them.
+    // The legs run their profile moves on the controllers: 500 counts/s toward the target; an e-stop releases them where they are.
     for (const l of this.legs) { if (l.target === null) continue; if (this.state === 6) { l.target = null; continue; } const d = l.target - l.pos, s = Math.sign(d) * Math.min(Math.abs(d), 500 * dtAll); l.pos = Math.round(l.pos + s); if (l.pos === l.target) l.target = null; }
     if (this.state === 6 && this.estop.cause !== 'boot' && now >= this.estopHoldUntil && !this.estop.clearing) { this.estop.clearing = true; setTimeout(() => { this.estop.clearing = false; this.estop.latched = false; this.estop.releases++; }, 800); }
     while (dtAll > 1e-6) {
