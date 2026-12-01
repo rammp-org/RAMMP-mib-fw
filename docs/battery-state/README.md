@@ -52,3 +52,22 @@ pixi run bash -c 'source ../../docs/battery-state/scripts/rosenv.sh; python3 ../
   unaffected.
 - Two discovery sends to the drive boards were dropped at boot (`UDP TX backpressure`,
   8.7 s), as they took their DHCP leases. They did not recur.
+
+## Percentage
+
+`/base/battery_state`'s `percentage` (0..1) comes from `mib::BatteryGauge`
+(`components/BatteryGauge`) and `battery_curve` in `MIBconfig.hpp`. The pack, from the
+manufacturer listing (VISET 48V 20Ah 13S6P, charger 54.6V), is a 13S6P lithium-ion e-bike pack,
+so the message also reports `power_supply_technology` LION and `design_capacity` 20 Ah. The
+curve is a generic NMC resting-voltage curve per cell, times 13: 54.6 V (4.20 V a cell) full,
+and 39.0 V (3.00 V a cell, assumed: the BMS cutoff is not in the listing) empty. It was not
+measured on this pack; `MIBconfig.hpp` says how to replace it with one that is.
+
+- The gauge takes the published voltage (the lowest fresh controller reading) once per read.
+- A reading counts as at rest once no drive board has turned or pushed (`battery_load_*`) and
+  no leg has moved for `battery_rest_after` (20 s). The charge is the median of the last 15
+  readings at rest.
+- While the chair drives, the charge holds. After `battery_rest_hold` (10 min) with no rest,
+  it follows the median of the readings under load: low by the sag, but not stale.
+- With the curve as it is, the chair's readings at rest give 46.4 V = 13 % and 46.8 V = 17 %
+  (2026-11-30), and 50.0 V = 61 % (2026-12-01, after charging).

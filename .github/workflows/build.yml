@@ -36,6 +36,9 @@ jobs:
     - name: Actuator host checks
       run: components/Actuator/test/host/run.sh
 
+    - name: BatteryGauge host checks
+      run: components/BatteryGauge/test/host/run.sh
+
     - name: Determine Size Delta
       uses: esp-cpp/esp-idf-size-delta@v1
       with:

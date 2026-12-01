@@ -796,6 +796,12 @@ void MibSystem::handle_motor_state(size_t index, const rammp::MotorState &state)
   }
   motor_states_[index] = state;
   motor_state_times_[index] = std::chrono::steady_clock::now();
+  // A board that turns or pushes draws on the battery: its voltage reads low until it has
+  // rested (battery_rest_after).
+  if (std::fabs(state.velocity) > mib::config::battery_load_velocity_radps ||
+      std::fabs(state.iq) > mib::config::battery_load_current_a) {
+    battery_load_seen_.store(motor_state_times_[index].time_since_epoch().count());
+  }
 }
 
 void MibSystem::handle_motor_jog(const rammp::MotorJog &jog) {
@@ -1011,6 +1017,7 @@ void MibSystem::read_battery() {
   // the move's ticks. Its voltage also sags under the move.
   for (size_t i = 0; i < mib::config::leg_count; i++) {
     if (mib_.actuator(static_cast<mib::config::Leg>(i)).moving()) {
+      battery_load_seen_.store(now.time_since_epoch().count());
       return;
     }
   }
@@ -1033,6 +1040,9 @@ void MibSystem::read_battery() {
   const bool ok = mib_.read_main_battery_voltage(index, node_id, volts);
   bool was_answering;
   bool was_tried;
+  float logged_percent = -1.0f;
+  float logged_volts = 0.0f;
+  bool logged_rested = false;
   {
     std::lock_guard<std::mutex> lock(battery_mutex_);
     auto &reading = battery_readings_[index];
@@ -1048,6 +1058,29 @@ void MibSystem::read_battery() {
     } else {
       reading.failed_at = now;
     }
+    // The gauge takes what is published, the lowest fresh reading, once per read: at rest
+    // when nothing has drawn current for battery_rest_after.
+    if (const auto *lowest = lowest_fresh_battery_reading(now); lowest != nullptr) {
+      const std::chrono::steady_clock::time_point load_seen{
+          std::chrono::steady_clock::duration{battery_load_seen_.load()}};
+      const bool rested = now - load_seen >= mib::config::battery_rest_after;
+      battery_gauge_.add(lowest->volts, rested, now);
+      if (const auto percent = battery_gauge_.percent(now); percent) {
+        logged_percent = *percent;
+        logged_volts = battery_gauge_.volts(now).value_or(0.0f);
+        logged_rested = battery_gauge_.rested(now);
+      }
+    }
+  }
+  // The first estimate, and then each time it has moved 10 points (not at a band edge, so
+  // a reading sitting on one does not log every second).
+  if (logged_percent >= 0.0f) {
+    if (battery_logged_percent_ < 0.0f ||
+        std::fabs(logged_percent - battery_logged_percent_) >= 10.0f) {
+      battery_logged_percent_ = logged_percent;
+      logger_.info("Battery: ~{:.0f} % ({:.1f} V, {})", logged_percent, logged_volts,
+                   logged_rested ? "at rest" : "under load");
+    }
   }
   if (ok && !was_answering) {
     logger_.info("Battery: MCP266 node {} reads {:.1f} V", node_id, volts);
@@ -1057,30 +1090,40 @@ void MibSystem::read_battery() {
   }
 }
 
+const MibSystem::BatteryReading *
+MibSystem::lowest_fresh_battery_reading(std::chrono::steady_clock::time_point now) const {
+  const BatteryReading *lowest = nullptr;
+  // The controllers share the battery; the lowest fresh reading is the conservative one
+  // (wiring drop only lowers what a controller sees).
+  for (const auto &reading : battery_readings_) {
+    if (!reading.answering || now - reading.read_at >= mib::config::battery_stale_after) {
+      continue;
+    }
+    if (lowest == nullptr || reading.volts < lowest->volts) {
+      lowest = &reading;
+    }
+  }
+  return lowest;
+}
+
 void MibSystem::publish_battery_state() {
   const auto now = std::chrono::steady_clock::now();
   BatteryReading chosen{};
+  std::optional<float> percent;
   {
     std::lock_guard<std::mutex> lock(battery_mutex_);
-    const BatteryReading *lowest = nullptr;
-    // The controllers share the battery; the lowest fresh reading is the conservative one
-    // (wiring drop only lowers what a controller sees).
-    for (const auto &reading : battery_readings_) {
-      if (!reading.answering || now - reading.read_at >= mib::config::battery_stale_after) {
-        continue;
-      }
-      if (lowest == nullptr || reading.volts < lowest->volts) {
-        lowest = &reading;
-      }
-    }
+    const BatteryReading *lowest = lowest_fresh_battery_reading(now);
     if (lowest == nullptr) {
       return;
     }
     chosen = *lowest;
+    percent = battery_gauge_.percent(now);
   }
 
-  // Only the voltage is measured: sensor_msgs/BatteryState wants NaN for every other float
-  // and UNKNOWN for the enums.
+  // The voltage is measured; the percentage is the gauge's estimate from the readings at
+  // rest; technology and design capacity are the pack's spec (MIBconfig.hpp). Nothing else is
+  // known (no current sensing, so no charge, capacity left or charging status):
+  // sensor_msgs/BatteryState wants NaN for those floats and UNKNOWN for those enums.
   constexpr float kNotMeasured = std::numeric_limits<float>::quiet_NaN();
   rammp::BatteryState battery{
       .header = {.stamp = chosen.stamp, .frame_id = ""},
@@ -1089,11 +1132,11 @@ void MibSystem::publish_battery_state() {
       .current = kNotMeasured,
       .charge = kNotMeasured,
       .capacity = kNotMeasured,
-      .design_capacity = kNotMeasured,
-      .percentage = kNotMeasured,
+      .design_capacity = mib::config::battery_design_capacity_ah,
+      .percentage = percent ? *percent / 100.0f : kNotMeasured,
       .power_supply_status = rammp::kPowerSupplyStatusUnknown,
       .power_supply_health = rammp::kPowerSupplyHealthUnknown,
-      .power_supply_technology = rammp::kPowerSupplyTechnologyUnknown,
+      .power_supply_technology = mib::config::battery_technology,
       .present = true,
       .cell_voltage = {},
       .cell_temperature = {},
