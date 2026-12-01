@@ -30,7 +30,8 @@ yet), which holds references to the BSP's actuators and speaks to them in encode
 ## The controller, as measured
 
 Two MCP266 2x60A, software 1.4.9: node 3 drives the main legs (M1 right, M2 left), node 2
-the carriages. No node 1: this chair has no powered casters.
+the carriages. The chair measured here had no powered casters (no node 1); the rear caster,
+on node 1 M2 where fitted, is configured the same way as the main legs.
 
 **A cascade, not a position PID on PWM.** The position stage turns error into a speed
 command, the velocity stage turns speed error into PWM, and there is no feedforward

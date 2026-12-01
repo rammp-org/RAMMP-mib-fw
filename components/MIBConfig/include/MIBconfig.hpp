@@ -331,14 +331,16 @@ inline constexpr std::size_t battery_median_window = 15;
 inline constexpr auto battery_rest_hold = std::chrono::minutes{10};
 
 /// @brief The legs whose joint is positioned by a linear actuator (an EHA) on one channel of
-/// a Basicmicro MCP266. This chair has no powered casters (no node 1 on its bus).
+/// a Basicmicro MCP266. The rear caster (node 1) is the third seat leg; the front caster is
+/// not driven.
 enum class Leg : std::uint8_t {
   MAIN_RIGHT = 0,
   MAIN_LEFT,
   LEFT_CARRIAGE,
   RIGHT_CARRIAGE,
+  REAR_CASTER,
 };
-inline constexpr std::size_t leg_count = 4;
+inline constexpr std::size_t leg_count = 5;
 
 /// @brief What the MIB writes to a leg's controller channel at boot (controller RAM only; its
 /// flash keeps Motion Studio's values, which return at the next power cycle). Raw controller
@@ -425,7 +427,8 @@ inline constexpr ActuatorTuning untuned{
 // Wiring read on the chair (bench-findings.md, "Wiring and identity"): node 3 M1 = right
 // main leg, node 3 M2 = left main leg, node 2 = the carriages (which channel is which is
 // not yet confirmed). The main legs carry absolute encoders; the carriages incremental
-// (AB) encoders on the rail and limit switches.
+// (AB) encoders on the rail and limit switches. Node 1 M2 = rear caster, absolute encoder on
+// its swing arm.
 inline constexpr ActuatorConfig actuators[leg_count] = {
     // Right main leg: commissioned. +counts = stroke retracts = that side of the chair rises;
     // -counts = stroke extends = wheel up = the right side lowers. Clamp as stored on the
@@ -449,15 +452,16 @@ inline constexpr ActuatorConfig actuators[leg_count] = {
      .incremental_encoder = false,
      .home_direction = 0,
      .home_count = 0},
-    // Left main leg: NOT commissioned. +counts = stroke extends = wheel up = the left side
-    // lowers: the opposite sign to the right leg. Never tuned, and its encoder glitches by
-    // ~1,800 counts about every 10 s with the chair still (a hardware fault to fix first).
-    // The right leg's tuning is a starting guess, nothing more. Clamp as stored.
+    // Left main leg: commissioned, for the seat. +counts = stroke extends = wheel up = the left
+    // side lowers: the opposite sign to the right leg. Never tuned on its own: the right leg's
+    // tuning is a starting guess. On one chair its encoder glitched by ~1,800 counts about
+    // every 10 s with the chair still; a fresh move refuses a glitching start (max_start_spread).
+    // Clamp as stored.
     {.leg = Leg::MAIN_LEFT,
      .name = "ML",
      .node_id = 3,
      .channel = 1,
-     .commissioned = false,
+     .commissioned = true,
      .min_counts = 25000,
      .max_counts = 32000,
      .stroke_sign = +1,
@@ -508,6 +512,29 @@ inline constexpr ActuatorConfig actuators[leg_count] = {
      .hardware_limits = true,
      .incremental_encoder = true,
      .home_direction = -1,
+     .home_count = 0},
+    // Rear caster: commissioned, for the seat. Its encoder is on the swing arm (after the
+    // shock). Never tuned on its own: the right main leg's tuning is a starting guess. The
+    // range is the one calibrated on the bench chair; a range saved to NVS overrides it.
+    // Which way the stroke goes for +counts is not established (+counts = wheel down = the
+    // rear rises, from the seat calibration).
+    {.leg = Leg::REAR_CASTER,
+     .name = "RC",
+     .node_id = 1,
+     .channel = 1,
+     .commissioned = true,
+     .min_counts = 50000,
+     .max_counts = 57000,
+     .stroke_sign = 0,
+     .max_speed = 800,
+     .acceleration = 1600,
+     .lead_ms = 250,
+     .tolerance = 40,
+     .jog_step = 100,
+     .tuning = main_leg_tuning,
+     .hardware_limits = false,
+     .incremental_encoder = false,
+     .home_direction = 0,
      .home_count = 0},
 };
 
@@ -626,8 +653,14 @@ inline constexpr SeatLegCalibration seat_leg_calibration{
     .main_leg_encoder_on_actuator = false,
 };
 
-/// @brief How often the seat task checks for a new seat target and, while the seat legs move,
-/// reports where the seat is.
+/// @brief Testing only: the most an elevation from the control panel with "allow tilt back"
+/// may tilt the seat back (front up) to reach a height a level seat cannot. The smallest tilt
+/// that reaches it is used. Elevation commands over RTPS are always level.
+inline constexpr float seat_test_max_tilt_back_deg = 12.0f;
+
+/// @brief How often the seat task checks for a new seat target, publishes /base/joint_states
+/// and updates the seat pose in MibStatus; while the seat legs move it also logs where the seat
+/// is every seat_report_interval.
 inline constexpr auto seat_task_interval = std::chrono::milliseconds{100};
 inline constexpr auto seat_report_interval = std::chrono::milliseconds{500};
 

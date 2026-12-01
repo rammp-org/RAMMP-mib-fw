@@ -86,8 +86,6 @@ rel 3000                 # then, while it moves:
 stop                     # halts it at once; prints PWM 0.0 % after 150 ms
 result                   # "stopped", where it stopped
 abs 13560                # back to where it started
-leg ML
-abs 30000                # REFUSED: ML is not commissioned
 leg LCarr
 rel 100                  # REFUSED: LCarr is not commissioned
 leg MR
