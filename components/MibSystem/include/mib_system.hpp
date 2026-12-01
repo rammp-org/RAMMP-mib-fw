@@ -5,6 +5,7 @@
 #include <chrono>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,7 @@
 #include "estop/estop.hpp"
 #include "messages.hpp"
 #include "rtps_pubsub.hpp"
+#include "seat_leg_map.hpp"
 #include "service_link.hpp"
 #include "task.hpp"
 
@@ -213,11 +215,60 @@ private:
   /// \note Runs on an RTPS receive thread - return quickly, do not block.
   void handle_joystick_message(const rammp::XYTwist &sample);
 
-  /// Handle a seat control command.
+  /// Handle a seat control command. ELEVATION is solved for a level seat into leg counts and
+  /// queued for the seat task; the other axes are not driven yet and are refused.
   /// \param command The requested seat axis and target position.
+  /// \param allow_tilt_back Testing only (the control panel): an elevation a level seat cannot
+  ///        reach is solved with the smallest tilt back that reaches it, up to
+  ///        mib::config::seat_test_max_tilt_back_deg.
   /// \note Runs on an RTPS receive thread - return quickly, do not block.
-  /// \return False if the command was refused.
-  bool handle_seat_control_command(const rammp::SeatCommand &command);
+  /// \return False if the command was refused: not IDLE, a seat leg not ready, or an
+  ///         elevation the legs cannot reach.
+  bool handle_seat_control_command(const rammp::SeatCommand &command,
+                                   bool allow_tilt_back = false);
+
+  /// @name Seat (the main left, main right and rear caster legs; SeatControl)
+  /// @{
+
+  /// The bus is up, the e-stop is clear, and the three seat legs are commissioned and ready.
+  /// \return False with the reason in `why`.
+  bool seat_legs_ready(std::string &why);
+
+  /// The seat legs' map, from MIBconfig.hpp's geometry and calibration and each leg's
+  /// calibrated range. Empty if the legs are not up or the calibration is invalid, logged
+  /// unless `log_failure` is false. No CAN traffic: safe on any task.
+  std::optional<mib::SeatLegMap> seat_leg_map(bool log_failure = true);
+
+  /// The three seat legs' latest counts (Actuator::current_position()), without a bus read.
+  /// Empty if one is not known or is stale.
+  std::optional<mib::SeatLegCounts> seat_leg_counts();
+
+  /// Start the seat task once the leg actuators are up.
+  /// \note Runs on the state task during INIT.
+  void start_seat_task();
+
+  /// One seat-task step, every mib::config::seat_task_interval: start a queued seat move,
+  /// put the measured seat pose in seat_state_, publish /base/joint_states, and follow a
+  /// move until the three legs have finished (or seat_move_timeout stops them).
+  void run_seat_step();
+
+  /// Move the three seat legs to `target`, each at the speed that makes them arrive together.
+  /// \return False, with every leg already started stopped again, if a leg refused.
+  /// \note Seat task only.
+  bool start_seat_move(const mib::SeatLegCounts &target);
+
+  /// Log the seat legs' counts and the pose they give.
+  void log_seat_pose(const char *what, const std::optional<mib::SeatLegCounts> &counts,
+                     const std::optional<mib::JointConfig> &joints,
+                     const std::optional<mib::SeatPose> &pose);
+
+  /// Publish the base URDF's joints on /base/joint_states from the seat legs' counts. Joints
+  /// the MIB does not measure are published at their fixed positions; see the function.
+  /// Publishes nothing while a count is unknown or the seat calibration is invalid.
+  /// \note Seat task only.
+  void publish_joint_states(const std::optional<mib::SeatLegMap> &map,
+                            const std::optional<mib::SeatLegCounts> &counts);
+  /// @}
 
   /// Handle a drive enable or disable command.
   /// \param command The requested drive state and response profile.
@@ -245,6 +296,10 @@ private:
   /// Install one leg's calibrated range: the actuator clamps to it, writes it to the
   /// controller (commissioned legs) and saves it in NVS. IDLE only; min below max.
   bool set_leg_range(uint8_t leg, int32_t min_counts, int32_t max_counts, std::string &why);
+
+  /// Read one leg's position-loop gains from its controller, as JSON for LEG_PID_REPLY:
+  /// {"leg","name","p","i","d","max_i","deadzone"}, gains / 1024. Any leg, any state (a read).
+  bool read_leg_pid(uint8_t leg, std::string &json, std::string &why);
 
   /// The checks every LEG_* command shares.
   /// \return The actuator, or nullptr with `why`.
@@ -341,7 +396,15 @@ private:
   std::chrono::steady_clock::time_point estop_hold_until_{}; ///< End of the ESTOP hold; default = no hold (boot latch). State task only.
   std::chrono::steady_clock::time_point estop_last_clear_attempt_{}; ///< Last start_clear_attempt(). State task only.
   std::atomic<rammp::DriveProfile> drive_profile_{rammp::DriveProfile::NORMAL}; ///< Active drive profile.
-  rammp::SeatState seat_state_{};                ///< Placeholder for the current seat position.
+  rammp::SeatState seat_state_{}; ///< The seat pose measured from the seat legs (seat task).
+  std::optional<mib::SeatLegCounts> seat_request_; ///< Queued seat move; seat_state_mutex_.
+  std::unique_ptr<espp::Task> seat_task_;          ///< Seat moves, pose and joint states.
+  bool seat_moving_{false};                        ///< Seat task only.
+  std::chrono::steady_clock::time_point seat_move_deadline_{}; ///< Seat task only.
+  std::chrono::steady_clock::time_point seat_next_report_{};   ///< Seat task only.
+  bool joint_states_ok_{true}; ///< The last joint-state publish worked. Seat task only.
+  std::unique_ptr<espp::Publisher<rammp::JointState>>
+      joint_state_publisher_; ///< /base/joint_states.
   mutable std::mutex seat_state_mutex_;        ///< Protects seat state across RTPS and publish tasks.
   rammp::XYTwist latest_joystick_{};           ///< Most recent joystick sample for diagnostics.
   mutable std::mutex joystick_mutex_;          ///< Protects the latest joystick sample.
