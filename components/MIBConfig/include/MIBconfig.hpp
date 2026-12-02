@@ -606,11 +606,25 @@ inline constexpr ActuatorConfig actuators[leg_count] = {
      .incremental_encoder = true,
      .home_direction = -1,
      .home_count = 0},
-    // Production caster address. Keep read-only until encoder and travel are verified.
+    // Production caster address. The default build leaves this channel read-only.
     {.leg = Leg::REAR_CASTER,
      .name = "RC",
      .node_id = 1,
      .channel = 1,
+#ifdef MIB_SNORLAX_RC_BENCH
+     // Snorlax only. 11,875 was the lowest of 40 released encoder samples.
+     // This operating bound does not supply a count/angle calibration pair.
+     .commissioned = true,
+     .min_counts = 11875,
+     .max_counts = 24500,
+     .stroke_sign = 0,
+     .max_speed = 40,
+     .acceleration = 80,
+     .lead_ms = 250,
+     .tolerance = 10,
+     .jog_step = 20,
+     .tuning = bringup_tuning,
+#else
      .commissioned = false,
      .min_counts = 0,
      .max_counts = 0,
@@ -621,6 +635,7 @@ inline constexpr ActuatorConfig actuators[leg_count] = {
      .tolerance = 0,
      .jog_step = 0,
      .tuning = untuned,
+#endif
      .hardware_limits = false,
      .incremental_encoder = false,
      .home_direction = 0,
