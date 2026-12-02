@@ -9,8 +9,7 @@ namespace mib {
 
 namespace {
 
-/// How far past its calibrated ends joints_at() looks for a main leg's arm angle, so a leg that
-/// overshot an end a little still reports a pose.
+/// Expand the linkage root-search interval to tolerate roundoff at measured endpoints.
 constexpr float arm_search_margin_deg = 10.0f;
 
 } // namespace
@@ -27,6 +26,7 @@ int32_t SeatLegMap::Leg::counts_for_arm(float arm_deg) const {
 }
 
 std::optional<float> SeatLegMap::Leg::arm_for_counts(int32_t counts) const {
+  if (counts < range.min || counts > range.max) return std::nullopt;
   const float t = static_cast<float>((static_cast<double>(counts) - range.min) /
                                      (static_cast<double>(range.max) - range.min));
   const float u = u_at_min + t * (u_at_max - u_at_min);
@@ -85,6 +85,8 @@ std::optional<SeatLegMap> SeatLegMap::create(const SeatGeometry &geometry,
 }
 
 std::optional<SeatLegCounts> SeatLegMap::counts_for(const SeatPose &pose) const {
+  if (!std::isfinite(pose.elevation_mm) || !std::isfinite(pose.pitch_deg) ||
+      !std::isfinite(pose.roll_deg) || !std::isfinite(pose.translation_mm)) return std::nullopt;
   const auto joints = kinematics_.inverse(pose);
   if (!joints) {
     return std::nullopt;
@@ -116,6 +118,26 @@ std::optional<SeatPose> SeatLegMap::pose_at(const SeatLegCounts &counts,
     return std::nullopt;
   }
   return kinematics_.forward(*joints);
+}
+
+std::optional<SeatUrdfJoints> SeatLegMap::urdf_joints_at(const SeatLegCounts &counts) const {
+  // The arms do not depend on the carriages, so any translation does.
+  const auto joints = joints_at(counts, 0.0f);
+  if (!joints) {
+    return std::nullopt;
+  }
+  constexpr double rad_per_deg = 3.14159265358979323846 / 180.0;
+  constexpr double m_per_mm = 0.001;
+  const auto &geometry = kinematics_.geometry();
+  auto rod_m = [](const TriangleLinkage &linkage, float arm_deg) {
+    return (linkage_length_mm(linkage, arm_deg) - linkage_length_mm(linkage, 0.0f)) * m_per_mm;
+  };
+  return SeatUrdfJoints{
+      .main_left_arm_rad = joints->main_left_arm_deg * rad_per_deg,
+      .main_right_arm_rad = joints->main_right_arm_deg * rad_per_deg,
+      .rear_caster_arm_rad = joints->rear_caster_arm_deg * rad_per_deg,
+      .main_left_rod_m = rod_m(geometry.main_left_linkage, joints->main_left_arm_deg),
+      .main_right_rod_m = rod_m(geometry.main_right_linkage, joints->main_right_arm_deg)};
 }
 
 } // namespace mib

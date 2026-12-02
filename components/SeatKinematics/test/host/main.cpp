@@ -1,7 +1,7 @@
 // Host-side test for SeatKinematics. No ESP-IDF needed. Run: ./run.sh
 #include <cstdio>
 
-#include "MIBconfig.hpp"
+#include "seat_model.hpp"
 #include "actuator_stage_checks.hpp"
 #include "seat_kinematics_checks.hpp"
 

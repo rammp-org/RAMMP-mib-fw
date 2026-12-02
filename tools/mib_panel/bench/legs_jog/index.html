@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Snorlax seat survey</title>
+<link rel="stylesheet" href="/ax-tokens.css">
+<style>
+body { color-scheme: dark; }
+h1, h2 { margin: 0 0 8px; }
+.ax-page { max-width: 1120px; }
+.controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 12px 0; }
+.ax-panel { margin-bottom: 12px; }
+#estop { background: var(--ax-critical); color: white; }
+#message { min-height: 1.3em; color: var(--ax-warning); }
+input, select { padding: 7px; font: inherit; }
+button:disabled { opacity: .45; }
+table { width: 100%; border-collapse: collapse; margin: 12px 0; text-align: right; }
+th, td { padding: 7px; border-bottom: 1px solid var(--ax-border); }
+th:first-child, td:first-child { text-align: left; }
+pre { white-space: pre-wrap; max-height: 185px; overflow: auto; }
+a { color: var(--ax-accent); }
+.level-view { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
+#level-plot { width: min(100%, 340px); height: auto; }
+.level-readout { display: grid; gap: 8px; }
+#level-hint { max-width: 240px; }
+</style>
+</head>
+<body class="ax">
+<main class="ax-page">
+  <header class="ax-mast">
+    <div><h1>Snorlax seat survey</h1><div id="status" role="status">Connecting…</div></div>
+    <div class="controls">
+      <button class="ax-btn" id="clear" disabled>Clear e-stop</button>
+      <button class="ax-btn" id="estop">E-STOP · Esc</button>
+    </div>
+  </header>
+  <p>Keep the chair empty and clear, with the physical e-stop within reach.</p>
+  <section class="ax-panel level-view">
+    <canvas width="340" height="225" id="level-plot" aria-label="Live pitch and roll against the level baseline"></canvas>
+    <div class="level-readout">
+      <h2>Live level</h2>
+      <strong id="pitch">Pitch —</strong>
+      <strong id="roll">Roll —</strong>
+      <span id="level-hint">Green box shows ±0.5° from baseline.</span>
+    </div>
+  </section>
+  <div id="legs" class="grid"></div>
+  <div id="message" role="status"></div>
+  <section class="ax-panel">
+    <h2>Level poses</h2>
+    <form id="sweepForm" class="controls">
+      <label>First ML target <input id="sweepStart" type="number" step="1" placeholder="Current pose"></label>
+      <label>Points <input id="sweepPoints" type="number" value="5" min="1" max="20" required style="width:70px"></label>
+      <label>ML spacing
+        <input id="sweepSpacing" type="number" value="-600" min="-1000" max="1000" step="1" required style="width:80px"> counts
+      </label>
+      <button class="ax-btn" id="sweep" disabled>Start sweep</button>
+    </form>
+    <p>Jog ML toward a new count, then use MR and RC to bring roll and pitch back near zero. Save when it settles and looks level.</p>
+    <p>Center is the starting pose. Measure vertically from the floor to the same spot on the frame at each pose.</p>
+    <div class="controls">
+      <label>Point name <input id="point" list="points" placeholder="Use actual ML count" size="19"></label>
+      <datalist id="points">
+        <option value="Center"><option value="ML 60500"><option value="ML 61200">
+        <option value="ML 58000"><option value="ML 56600"><option value="ML 55300">
+      </datalist>
+      <button class="ax-btn" id="baseline" disabled>Set baseline and save</button>
+      <button class="ax-btn" id="save" disabled>Save settled pose</button>
+      <a href="/survey.csv" download="seat-survey.csv">Download CSV</a>
+    </div>
+    <table>
+      <thead><tr><th>Point</th><th>ML</th><th>MR</th><th>RC</th><th>Pitch °</th><th>Roll °</th><th>Height mm</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <form id="heightForm" class="controls">
+      <label>Saved point <select id="heightPoint"></select></label>
+      <button type="button" class="ax-btn" id="goPoint" disabled>Go to point</button>
+      <label>Floor to <input id="datum" placeholder="e.g. rear pivot center" required size="20"></label>
+      <label>Height <input id="height" type="number" step="any" min="0" required placeholder="mm" style="width:95px"></label>
+      <button class="ax-btn" id="measure" disabled>Save measured height</button>
+    </form>
+    <small id="poseMatch"></small>
+  </section>
+  <section class="ax-panel">
+    <h2>Go to height</h2>
+    <p id="heightRange">Measure two saved points to enable height moves.</p>
+    <form id="goHeightForm" class="controls">
+      <label>Target height <input id="targetHeight" type="number" step="any" required placeholder="mm"></label>
+      <button class="ax-btn" id="goHeight" disabled>Move to height</button>
+    </form>
+  </section>
+  <details class="ax-panel" open><summary>Move log</summary><pre id="log"></pre></details>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const axes = [
+  {name: 'ML', label: 'Left main', direction: '− lifts left', steps: [100, 250, 400], step: 250},
+  {name: 'MR', label: 'Right main', direction: '+ lifts right', steps: [100, 200, 400], step: 200},
+  {name: 'RC', label: 'Rear caster', direction: '+ tips nose down', steps: [50, 100, 250, 400], step: 100},
+];
+let pending = false;
+let showRows = '';
+let rowCount = 0;
+let currentState;
+const tiltTrail = [];
+let lastPointAt = 0;
+
+for (const axis of axes) {
+  $('legs').insertAdjacentHTML('beforeend', `<section class="ax-panel">
+    <h2>${axis.name} · ${axis.label}</h2>
+    <div><strong id="${axis.name}">—</strong> <small id="${axis.name}range"></small></div>
+    <p>${axis.direction}</p>
+    <div class="controls">
+      <label>Step <input id="${axis.name}step" type="number" list="${axis.name}steps"
+                         value="${axis.step}" min="1" max="${axis.steps.at(-1)}" step="1" style="width:78px"></label>
+      <datalist id="${axis.name}steps">${axis.steps.map(step => `<option value="${step}">`).join('')}</datalist>
+      <button class="ax-btn" data-axis="${axis.name}" data-sign="-1" disabled>− Counts</button>
+      <button class="ax-btn" data-axis="${axis.name}" data-sign="1" disabled>+ Counts</button>
+    </div>
+    <p><small id="${axis.name}result"></small></p>
+  </section>`);
+}
+
+async function post(action, data = {}) {
+  const response = await fetch('/api/' + action, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error);
+}
+
+async function act(action, data) {
+  if (pending && action !== 'estop') return;
+  if (action !== 'estop') pending = true;
+  try {
+    $('message').textContent = '';
+    await post(action, data);
+    if (action === 'record') $('point').value = '';
+  } catch (error) {
+    $('message').textContent = error.message;
+  } finally {
+    if (action !== 'estop') pending = false;
+  }
+}
+
+for (const button of document.querySelectorAll('[data-axis]')) {
+  button.onclick = () => {
+    const leg = button.dataset.axis;
+    const input = $(leg + 'step');
+    if (!input.value || !input.reportValidity()) return;
+    act('move', {leg, counts: Number(button.dataset.sign) * Number(input.value)});
+  };
+}
+$('clear').onclick = () => act('clear');
+$('estop').onclick = () => act('estop');
+addEventListener('keydown', event => { if (event.key === 'Escape' && !event.repeat) act('estop'); });
+$('baseline').onclick = () => act('baseline', {label: $('point').value});
+$('save').onclick = () => act('record', {label: $('point').value});
+$('goPoint').onclick = () => act('go-point', {label: $('heightPoint').value});
+$('sweepForm').onsubmit = event => {
+  event.preventDefault();
+  act('sweep', {start: $('sweepStart').value, points: Number($('sweepPoints').value),
+                spacing: Number($('sweepSpacing').value)});
+};
+$('goHeightForm').onsubmit = event => {
+  event.preventDefault();
+  act('go-height', {height_mm: $('targetHeight').value});
+};
+$('heightForm').onsubmit = event => {
+  event.preventDefault();
+  act('height', {label: $('heightPoint').value, datum: $('datum').value, height_mm: $('height').value});
+};
+
+// Per-axis median of the last few accelerometer polls: raw samples jitter more than the
+// fusion's gravity, which held still through slow RC jogs and so no longer drives this plot.
+const recentAccel = [];
+function smoothedAccel(a) {
+  recentAccel.push(a);
+  recentAccel.splice(0, recentAccel.length - 5);
+  return [0, 1, 2].map(axis => {
+    const sorted = recentAccel.map(v => v[axis]).sort((p, q) => p - q);
+    return sorted[sorted.length >> 1];
+  });
+}
+
+function angles([x, y, z]) {
+  return [Math.atan2(x, Math.hypot(y, z)), Math.atan2(z, y)];
+}
+
+function drawLevel(roll, pitch, moving) {
+  const canvas = $('level-plot'), ctx = canvas.getContext('2d');
+  const centerX = 170, centerY = 112, scale = 34;
+  const range = 2.5;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#101820';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#194434';
+  ctx.fillRect(centerX - scale / 2, centerY - scale / 2, scale, scale);
+  ctx.strokeStyle = '#5a6874';
+  ctx.strokeRect(centerX - range * scale, centerY - range * scale, 2 * range * scale, 2 * range * scale);
+  ctx.beginPath();
+  ctx.moveTo(centerX - range * scale, centerY);
+  ctx.lineTo(centerX + range * scale, centerY);
+  ctx.moveTo(centerX, centerY - range * scale);
+  ctx.lineTo(centerX, centerY + range * scale);
+  ctx.stroke();
+  ctx.font = '12px system-ui';
+  ctx.fillStyle = '#d9e4ec';
+  ctx.textAlign = 'center';
+  ctx.fillText('Nose up', centerX, 18);
+  ctx.fillText('Nose down', centerX, 215);
+  ctx.fillText('Left low', 41, centerY + 4);
+  ctx.fillText('Left high', 297, centerY + 4);
+  if (!Number.isFinite(roll) || !Number.isFinite(pitch)) {
+    tiltTrail.length = 0;
+    return;
+  }
+  const now = Date.now();
+  if (!moving && now - lastPointAt >= 400) {
+    tiltTrail.push({roll, pitch});
+    if (tiltTrail.length > 8) tiltTrail.shift();
+    lastPointAt = now;
+  }
+  function dot(point, radius, color) {
+    const clamp = value => Math.max(-range, Math.min(range, value));
+    ctx.beginPath();
+    ctx.arc(centerX + clamp(point.roll) * scale, centerY - clamp(point.pitch) * scale, radius, 0, 2 * Math.PI);
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+  if (!moving) {
+    tiltTrail.forEach((point, index) => dot(point, 4, `rgba(107, 211, 245, ${(index + 1) / 16})`));
+  }
+  dot({roll, pitch}, 7, Math.abs(roll) <= .5 && Math.abs(pitch) <= .5 ? '#72efa9' : '#ffd078');
+}
+drawLevel();
+
+function renderRows(rows, datum) {
+  const key = JSON.stringify(rows);
+  if (key === showRows) return;
+  showRows = key;
+  const selected = $('heightPoint').value;
+  $('heightPoint').replaceChildren();
+  $('rows').replaceChildren();
+  for (const row of rows) {
+    const tr = $('rows').insertRow();
+    for (const value of [row.label, row.counts.ML, row.counts.MR, row.counts.RC,
+                         row.tilt.pitch, row.tilt.roll, row.height_mm ?? '—']) {
+      tr.insertCell().textContent = value;
+    }
+    $('heightPoint').add(new Option(row.label, row.label));
+  }
+  if (rows.length > rowCount) {
+    const latest = rows.reduce((newest, row) => row.utc > newest.utc ? row : newest);
+    $('heightPoint').value = latest.label;
+  } else if (rows.some(row => row.label === selected)) {
+    $('heightPoint').value = selected;
+  }
+  rowCount = rows.length;
+  if (datum) $('datum').value = datum;
+  $('datum').readOnly = Boolean(datum);
+}
+
+function showPoseMatch() {
+  const row = currentState?.survey.rows.find(item => item.label === $('heightPoint').value);
+  if (!row) return;
+  const maxDelta = Math.max(...axes.map(axis => Math.abs(currentState.legs[axis.name].pos - row.counts[axis.name])));
+  $('poseMatch').textContent = maxDelta > 100
+    ? `Chair is away from ${row.label}. Select the pose where you took the measurement.`
+    : '';
+}
+$('heightPoint').onchange = showPoseMatch;
+
+async function poll() {
+  try {
+    const s = await (await fetch('/api/state')).json();
+    if (s.error || !s.legs) throw new Error(s.error || 'Waiting for feedback');
+    currentState = s;
+    const latched = s.estop.latched;
+    const moving = Object.values(s.legs).some(leg => leg.moving);
+    const idle = !pending && !s.busy && !moving && !s.sweep_running;
+    let statusLabel = s.busy || s.state;
+    if (s.sweep_running) statusLabel = 'Sweep · ' + statusLabel;
+    if (latched) statusLabel = 'E-STOP LATCHED';
+    $('status').textContent = s.motion_paused ? 'Powered jogs paused · ' + statusLabel : statusLabel;
+    $('clear').disabled = !idle || !latched || s.estop.clearing || s.motion_paused;
+    for (const axis of axes) {
+      const leg = s.legs[axis.name];
+      $(axis.name).textContent = leg.pos;
+      $(axis.name + 'range').textContent = ` · ${leg.min}–${leg.max}`;
+      const jog = s.last_jog?.[axis.name];
+      $(axis.name + 'result').textContent = jog
+        ? `Asked ${jog.requested} · moved ${jog.moved} counts · ${jog.peak_a.toFixed(1)} A peak` : '';
+    }
+    for (const button of document.querySelectorAll('[data-axis]')) {
+      const name = button.dataset.axis;
+      button.disabled = !idle || latched || s.motion_paused || s.state !== 'IDLE' || !s.legs[name].ready || s.cool[name];
+    }
+    const ref = s.survey.reference_accel;
+    $('baseline').disabled = !idle || Boolean(ref);
+    $('baseline').hidden = Boolean(ref);
+    $('save').disabled = !idle || !ref;
+    $('measure').disabled = !idle || !s.survey.rows.length;
+    const canMove = idle && !latched && !s.motion_paused && s.state === 'IDLE';
+    $('sweep').disabled = !canMove || !ref || !('sweep_running' in s);
+    $('goPoint').disabled = !canMove || s.survey.rows.length < 2 || !('height_range' in s);
+    $('goHeight').disabled = !canMove || !s.height_range;
+    if (s.height_range) {
+      const [low, high] = s.height_range;
+      $('heightRange').textContent = `${low}–${high} mm from floor to ${s.survey.datum}. Moves follow the saved level poses.`;
+      $('targetHeight').min = low;
+      $('targetHeight').max = high;
+    } else {
+      $('heightRange').textContent = 'Measure two saved points at different heights to enable height moves.';
+    }
+    if (!s.imu?.a) {
+      $('level-hint').textContent = 'This firmware does not report the IMU accelerometer. Flash the update to see tilt.';
+      drawLevel();
+    } else if (!ref) {
+      // No baseline yet: show the sensor's own angles so the IMU is visibly live.
+      const [p, r] = angles(smoothedAccel(s.imu.a)), degrees = 180 / Math.PI;
+      $('pitch').textContent = `Sensor pitch ${(p * degrees).toFixed(2)}° (no baseline)`;
+      $('roll').textContent = `Sensor roll ${(r * degrees).toFixed(2)}° (no baseline)`;
+      $('level-hint').textContent = 'Move to a pose you have checked is level, then set the baseline to enable saving and the sweep.';
+      drawLevel();
+    } else {
+      const [p0, r0] = angles(ref), [p, r] = angles(smoothedAccel(s.imu.a)), degrees = 180 / Math.PI;
+      const pitch = (p0 - p) * degrees, roll = (r - r0) * degrees;
+      $('pitch').textContent = `Pitch ${Math.abs(pitch).toFixed(1)}° · nose ${pitch < 0 ? 'down' : 'up'}`;
+      $('roll').textContent = `Roll ${Math.abs(roll).toFixed(1)}° · left ${roll < 0 ? 'low' : 'high'}`;
+      $('level-hint').textContent = s.busy ? 'Jog in progress. Read the dot after settling.' :
+        'Green box shows ±0.5° from baseline. Faint dots show recent samples.';
+      drawLevel(roll, pitch, Boolean(s.busy));
+    }
+    renderRows(s.survey.rows, s.survey.datum);
+    showPoseMatch();
+    $('log').textContent = s.logs.join('\n');
+  } catch (error) {
+    $('status').textContent = error.message;
+    drawLevel();
+    for (const element of document.querySelectorAll('button:not(#estop)')) element.disabled = true;
+  } finally {
+    setTimeout(poll, 450);
+  }
+}
+poll();
+</script>
+</body>
+</html>

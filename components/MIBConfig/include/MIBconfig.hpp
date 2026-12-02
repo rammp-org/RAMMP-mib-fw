@@ -10,6 +10,7 @@
 #include "driver/gpio.h"
 #include "messages/battery_message.hpp"
 #include "seat_geometry.hpp"
+#include "seat_model.hpp"
 
 namespace mib::config {
 
@@ -96,6 +97,9 @@ inline constexpr auto motor_jog_timeout = std::chrono::milliseconds{300};
 /// @brief Output-shaft speed of a motor debug jog, in rad/s.
 inline constexpr float motor_jog_velocity_radps = 1.0f;
 
+/// @brief Joystick driving needs both drive boards reporting MotorState and neither in
+/// FAULT; otherwise the MIB stops both wheels. false drives on whatever answers (bench use).
+inline constexpr bool drive_requires_both_boards = true;
 /// @brief IMU read task period.
 inline constexpr auto imu_task_interval = std::chrono::milliseconds{10};
 
@@ -180,12 +184,60 @@ inline constexpr std::array<double, 6> odometry_twist_covariance_diagonal{0.001,
                                                                           1e6,   1e6,   0.03};
 
 /// @brief Trajectory limits for one MIB drive response profile.
+///
+/// The planner limits linear and angular acceleration separately, but a wheel sees their
+/// sum: a / r + alpha * (separation / 2) / r. Slowing from straight driving into a sharp
+/// turn asks the inside wheel for both at once, and that is where the hub boards tripped
+/// on overcurrent (2026-11-01). Jerk limits shape the start of each ramp (S-curve, espp
+/// trajectory_planner >= 1.3.9); 0 keeps that axis trapezoidal. Stopping stays
+/// trapezoidal so a stop lands without overshoot.
 struct DriveProfileConfig {
   float max_linear_velocity_mps;
   float max_angular_velocity_radps;
   float max_linear_acceleration_mps2;
   float max_angular_acceleration_radps2;
+  float max_linear_jerk_mps3{0.0f};
+  float max_angular_jerk_radps3{0.0f};
+  /// Stick released: decelerations toward (0, 0). 0 = the driving accelerations.
+  float stopping_linear_acceleration_mps2{0.0f};
+  float stopping_angular_acceleration_radps2{0.0f};
+  /// |v * w| ceiling. Over it the planner scales v and w down together, so steering while
+  /// driving also cuts forward speed. 0.1 is espp's default, which LOW and HIGH keep.
+  float max_centripetal_acceleration_mps2{0.1f};
+  /// Speed at full reverse stick. 0 = the same as max_linear_velocity_mps.
+  float max_reverse_linear_velocity_mps{0.0f};
 };
+
+/// @brief MotorCommand.accel_limit sent to each drive board, as a multiple of the
+/// profile's worst-case wheel acceleration. Above 1 so the board's ramp keeps up with
+/// the planner and only smooths the 20 Hz command steps; 0 sends no limit (the board
+/// steps its speed reference to every new command).
+inline constexpr float drive_wheel_accel_limit_margin = 1.25f;
+
+/// @brief Coast at rest (TEST 2026-11-01). With the stick centred and the planner stopped,
+/// the MIB sends ControlMode::COAST (boards Hi-Z, no current) once both wheels are under
+/// drive_coast_enter_radps or drive_coast_enter_ticks have passed, whichever is first. The
+/// boards' position hold at rest rocked the chair (+-0.5 rad/s, +-5 A, 0.65 s period), and
+/// waiting for the wheels to settle let it start. Roll guard: a wheel that travels more than
+/// drive_roll_guard_travel_rad since coasting began (a slope, a push) switches to a
+/// zero-speed hold until the stick moves. Distance, not speed: the chair springs back up to
+/// ~0.5 rad/s right after a stop, which a speed guard mistook for rolling away.
+inline constexpr bool drive_coast_at_rest = true;
+inline constexpr float drive_coast_enter_radps = 0.2f;
+inline constexpr int drive_coast_enter_ticks = 8; // x 50 ms: coast after 0.4 s at rest anyway
+inline constexpr float drive_roll_guard_travel_rad = 1.0f; // ~18 cm at the rim
+
+/// @brief Inside-wheel torque cap for tight turns (TEST 2026-11-01). In a tight arc the
+/// planner asks the inside wheel for a crawl (0.4 rad/s against 2.7 outside); scrub holds it
+/// still and the board's speed loop wound up to 20-30 A trying to move it. A wheel commanded
+/// below drive_inside_wheel_speed_ratio of the other wheel's speed, with the other wheel at
+/// least drive_inside_wheel_min_outer_radps, is sent this torque_limit instead of 0 (the
+/// board's 30 A burst ceiling): 23.4 N.m is 15 A on the hub20 (Kt 1.56), the boards'
+/// continuous rating. It lets that wheel stall and the chair pivot round it. Straight
+/// driving and spins (equal wheel speeds) are never capped. 0 turns the cap off.
+inline constexpr float drive_inside_wheel_torque_limit_nm = 23.4f;
+inline constexpr float drive_inside_wheel_speed_ratio = 0.33f;
+inline constexpr float drive_inside_wheel_min_outer_radps = 0.5f;
 
 inline constexpr DriveProfileConfig drive_profile_low{
     .max_linear_velocity_mps = 0.35f,
@@ -194,11 +246,40 @@ inline constexpr DriveProfileConfig drive_profile_low{
     .max_angular_acceleration_radps2 = 1.0f,
 };
 
+/// NORMAL was 0.75 m/s, 2.0 rad/s, 1.0 m/s^2 and 2.0 rad/s^2: up to 12.3 rad/s^2 at one
+/// wheel. TEST 2026-11-01, second step: steady turning costs ~11 A of scrub plus ~2.5 A per
+/// rad/s of wheel turn speed, and accelerating out of a turn stacked ~10 A on top of that
+/// (drive_left tripped at 25 A of iq). So the turn rate is halved (wheel turn component at
+/// most 2.2 rad/s, ~13 A steady) and both accelerations halved again: at most 3.7 rad/s^2
+/// per wheel while driving. Jerk keeps the 0.2 s ramp-in. Stopping keeps the first step's
+/// 0.6 m/s^2 and 1.2 rad/s^2, which ran clean, so releasing the stick still stops briskly.
+/// Third step: the turn rate back up to 1.5 rad/s (spins ~16 A), and the centripetal limit
+/// set to 1.0 m/s^2. Left at espp's 0.1 it allowed 0.2 rad/s at 0.5 m/s and halved the
+/// command 938 times in an 81 s drive: steering felt dead and adding a little made the
+/// chair lurch, because the limit cuts v together with w.
+/// Fourth step: angular accel 0.6 -> 1.5 rad/s^2 (jerk keeps the 0.2 s ramp). The planner
+/// uses the same limit to take a turn away, so at 0.6 the turn rate took 0.6-1.3 s to die
+/// after the stick came back to centre, plus ~0.3 s of wheel lag: the chair overshot and
+/// fishtailed lining up with a door. Per wheel that is still at most 5.7 rad/s^2 driving.
+/// Reverse capped at 0.4 m/s: a full-speed reverse arc tripped drive_left (24 A of iq, ~35 A
+/// of phase current at 63 rpm on the 16 V current-loop limit).
+/// Fifth step, from the driver: spinning in place at 1.5 rad/s was dizzying and fast big
+/// circles flung him outward. Turn rate 1.0 rad/s, angular accel 1.0 rad/s^2 (a turn still
+/// dies in ~0.5 s; stick fully released stops it at 1.5), centripetal cap 0.5 m/s^2. With
+/// the HMI's circular stick, |v*w| peaks at 0.75 * 1.0 / 2 = 0.375 m/s^2 on the diagonal,
+/// so the cap is a backstop and does not cut commands (no lurch). The 1.5 rad/s^2 turn-in
+/// also had drive_left's outside wheel at its 30 A ceiling for a second, and it tripped.
 inline constexpr DriveProfileConfig drive_profile_normal{
     .max_linear_velocity_mps = 0.75f,
-    .max_angular_velocity_radps = 2.0f,
-    .max_linear_acceleration_mps2 = 1.0f,
-    .max_angular_acceleration_radps2 = 2.0f,
+    .max_angular_velocity_radps = 1.0f,
+    .max_linear_acceleration_mps2 = 0.3f,
+    .max_angular_acceleration_radps2 = 1.0f,
+    .max_linear_jerk_mps3 = 1.5f,
+    .max_angular_jerk_radps3 = 5.0f,
+    .stopping_linear_acceleration_mps2 = 0.6f,
+    .stopping_angular_acceleration_radps2 = 1.5f,
+    .max_centripetal_acceleration_mps2 = 0.5f,
+    .max_reverse_linear_velocity_mps = 0.4f,
 };
 
 inline constexpr DriveProfileConfig drive_profile_high{
@@ -331,14 +412,15 @@ inline constexpr std::size_t battery_median_window = 15;
 inline constexpr auto battery_rest_hold = std::chrono::minutes{10};
 
 /// @brief The legs whose joint is positioned by a linear actuator (an EHA) on one channel of
-/// a Basicmicro MCP266. This chair has no powered casters (no node 1 on its bus).
+/// a Basicmicro MCP266. Indices are part of the panel protocol.
 enum class Leg : std::uint8_t {
   MAIN_RIGHT = 0,
   MAIN_LEFT,
   LEFT_CARRIAGE,
   RIGHT_CARRIAGE,
+  REAR_CASTER,
 };
-inline constexpr std::size_t leg_count = 4;
+inline constexpr std::size_t leg_count = 5;
 
 /// @brief What the MIB writes to a leg's controller channel at boot (controller RAM only; its
 /// flash keeps Motion Studio's values, which return at the next power cycle). Raw controller
@@ -405,6 +487,51 @@ inline constexpr ActuatorTuning main_leg_tuning{
     .profile_velocity = 20000,
 };
 
+/// @brief NEW CHAIR BRING-UP (2026-11-19): deliberately gentle first settings for its main legs.
+/// The chair's stored values (velocity P ~78,000-82,000 with QPPS 119-165, so ~1 % PWM per
+/// count/s of speed error, position P ~0.1-0.15, window 100) would slam a step. These give
+/// PWM = (65536/65536) / 7143 x (1.0 x error - speed): ~1.4 % per 100 counts of error, so a
+/// leg may not move at all before the gains are raised on the chair.
+inline constexpr ActuatorTuning bringup_tuning{
+    .position_window = 10,
+    .position_p = 1024,
+    .position_i = 0,
+    .position_d = 0,
+    .position_max_i = 0,
+    .position_deadband = 0,
+    .velocity_p = 65536,
+    .velocity_i = 1701,
+    .velocity_d = 0,
+    .velocity_qpps = 7143,
+    .profile_velocity = 20000,
+};
+
+// Loaded new-chair legs stick-slip near the target: RC needed ~6.5 % PWM to break away while
+// position P 1.5 asked ~1 % at 54 counts of error, and the velocity integral took 0.6-1 s per
+// 20-40-count lurch (snorlax bench, 2026-12-02). ML stalled on sub-100-count jogs at 13.6 %
+// PWM. Raise position P and triple the velocity integral so the push builds faster.
+inline constexpr std::uint32_t new_chair_velocity_i = 3 * 1701;
+inline constexpr auto new_chair_main_tuning = [] {
+  auto tuning = bringup_tuning;
+  tuning.position_p = 3072; // 3.0
+  tuning.velocity_i = new_chair_velocity_i;
+  return tuning;
+}();
+inline constexpr std::uint32_t new_chair_main_lead_ms = 333; // 1 / position P
+#ifdef MIB_SNORLAX_RC_BENCH
+inline constexpr std::uint32_t new_chair_main_speed = 800;
+inline constexpr std::uint32_t new_chair_main_acceleration = 1000;
+inline constexpr auto snorlax_rear_tuning = [] {
+  auto tuning = bringup_tuning;
+  tuning.position_p = 2560; // 2.5
+  tuning.velocity_i = new_chair_velocity_i;
+  return tuning;
+}();
+#else
+inline constexpr std::uint32_t new_chair_main_speed = 200;
+inline constexpr std::uint32_t new_chair_main_acceleration = 400;
+#endif
+
 /// @brief Placeholder for legs never tuned: all gains 0, so a leg commissioned by mistake
 /// produces no output. Tune a leg (Motion Studio or the Actuator example) before
 /// commissioning it.
@@ -427,46 +554,43 @@ inline constexpr ActuatorTuning untuned{
 // not yet confirmed). The main legs carry absolute encoders; the carriages incremental
 // (AB) encoders on the rail and limit switches.
 inline constexpr ActuatorConfig actuators[leg_count] = {
-    // Right main leg: commissioned. +counts = stroke retracts = that side of the chair rises;
-    // -counts = stroke extends = wheel up = the right side lowers. Clamp as stored on the
-    // controller, 10,000..18,000; moved on the chair between 10,530 and 17,420.
+    // NEW CHAIR BRING-UP (2026-11-19). Node 3 M1 / M2 as read over Ethernet: counts ~59,580 and
+    // ~60,290; stored clamps 58,000..64,000 and 60,000..66,000. Which leg each is and which way
+    // +counts goes are NOT known yet: stroke_sign 0. The range is the count read +-300 (inside
+    // the stored clamp) so a leg that runs the wrong way leaves it within ~300 counts. Speed
+    // starts at 200 counts/s in the normal build. Widen the range through calibration.
     {.leg = Leg::MAIN_RIGHT,
      .name = "MR",
      .node_id = 3,
      .channel = 0,
      .commissioned = true,
-     .min_counts = 10000,
-     .max_counts = 18000,
-     .stroke_sign = -1,
-     .max_speed = 800, // the requirement: 800 counts/s at most
-     .acceleration = 1600,
-     .lead_ms = 250,
-     .tolerance = 15, // median of 9 reads; raw noise is +-30 counts. At 40 the leg was released
-                     // while still converging and ended up to 31 counts off (2026-11-17)
-     .jog_step = 100,
-     .tuning = main_leg_tuning,
+     .min_counts = 59280,
+     .max_counts = 59880,
+     .stroke_sign = 0,
+     .max_speed = new_chair_main_speed,
+     .acceleration = new_chair_main_acceleration,
+     .lead_ms = new_chair_main_lead_ms,
+     .tolerance = 50,
+     .jog_step = 50,
+     .tuning = new_chair_main_tuning,
      .hardware_limits = false,
      .incremental_encoder = false,
      .home_direction = 0,
      .home_count = 0},
-    // Left main leg: NOT commissioned. +counts = stroke extends = wheel up = the left side
-    // lowers: the opposite sign to the right leg. Never tuned, and its encoder glitches by
-    // ~1,800 counts about every 10 s with the chair still (a hardware fault to fix first).
-    // The right leg's tuning is a starting guess, nothing more. Clamp as stored.
     {.leg = Leg::MAIN_LEFT,
      .name = "ML",
      .node_id = 3,
      .channel = 1,
-     .commissioned = false,
-     .min_counts = 25000,
-     .max_counts = 32000,
-     .stroke_sign = +1,
-     .max_speed = 800,
-     .acceleration = 1600,
-     .lead_ms = 250,
-     .tolerance = 40,
-     .jog_step = 100,
-     .tuning = main_leg_tuning,
+     .commissioned = true,
+     .min_counts = 60000,
+     .max_counts = 60600,
+     .stroke_sign = 0,
+     .max_speed = new_chair_main_speed,
+     .acceleration = new_chair_main_acceleration,
+     .lead_ms = new_chair_main_lead_ms,
+     .tolerance = 50,
+     .jog_step = 50,
+     .tuning = new_chair_main_tuning,
      .hardware_limits = false,
      .incremental_encoder = false,
      .home_direction = 0,
@@ -509,6 +633,40 @@ inline constexpr ActuatorConfig actuators[leg_count] = {
      .incremental_encoder = true,
      .home_direction = -1,
      .home_count = 0},
+    // Production caster address. The default build leaves this channel read-only.
+    {.leg = Leg::REAR_CASTER,
+     .name = "RC",
+     .node_id = 1,
+     .channel = 1,
+#ifdef MIB_SNORLAX_RC_BENCH
+     // Snorlax only. 11,875 was the lowest of 40 released encoder samples.
+     // This operating bound does not supply a count/angle calibration pair.
+     .commissioned = true,
+     .min_counts = 11875,
+     .max_counts = 24500,
+     .stroke_sign = 0,
+     .max_speed = 500,
+     .acceleration = 160,
+     .lead_ms = 250,
+     .tolerance = 25, // Counts for settling; survey level is evaluated separately by IMU.
+     .jog_step = 20,
+     .tuning = snorlax_rear_tuning,
+#else
+     .commissioned = false,
+     .min_counts = 0,
+     .max_counts = 0,
+     .stroke_sign = 0,
+     .max_speed = 0,
+     .acceleration = 0,
+     .lead_ms = 0,
+     .tolerance = 0,
+     .jog_step = 0,
+     .tuning = untuned,
+#endif
+     .hardware_limits = false,
+     .incremental_encoder = false,
+     .home_direction = 0,
+     .home_count = 0},
 };
 
 static_assert(
@@ -525,106 +683,6 @@ static_assert(
 inline constexpr const ActuatorConfig &actuator_config(Leg leg) {
   return actuators[static_cast<std::size_t>(leg)];
 }
-
-/// @brief Seat kinematics geometry (millimetres, degrees).
-///
-/// Derived from the Demo-Software URDF
-/// (core/rammp_prototype_description/urdf/rammp_prototype_base.urdf), converted to millimetres.
-/// Chassis frame = rammp base frame (URDF root link): x forward, y left, z up.
-/// Each comment names the URDF joint(s) a number comes from.
-inline constexpr SeatGeometry seat_geometry{
-    .main_left =
-        {
-            // dw_main_plate_l origin + motor_swing_arm_l origin
-            .pivot_mm = {.x_mm = 166.82f, .y_mm = 182.00f, .z_mm = 113.42f},
-            // drive_motor_l origin + drive_wheel_l origin
-            .pivot_to_wheel_mm = {.x_mm = 318.77f, .y_mm = 119.54f, .z_mm = -13.80f},
-            .wheel_radius_mm = 184.06f, // drive_wheel_l collision cylinder
-            .min_arm_deg = -45.0f,      // motor_swing_arm_l limits
-            .max_arm_deg = 45.0f,
-        },
-    .main_right =
-        {
-            // dw_main_plate_r origin + motor_swing_arm_r origin
-            .pivot_mm = {.x_mm = 166.82f, .y_mm = -187.12f, .z_mm = 113.42f},
-            // drive_motor_r origin + drive_wheel_r origin
-            .pivot_to_wheel_mm = {.x_mm = 318.77f, .y_mm = -119.55f, .z_mm = -13.80f},
-            .wheel_radius_mm = 184.06f, // drive_wheel_r collision cylinder
-            .min_arm_deg = -45.0f,      // motor_swing_arm_r limits
-            .max_arm_deg = 45.0f,
-        },
-    .rear_caster =
-        {
-            // rear_caster_arm_mount origin + rear_caster_swing_arm origin
-            .pivot_mm = {.x_mm = -31.75f, .y_mm = 0.11f, .z_mm = 8.89f},
-            // rear_casteer_wheel_l / rear_caster_wheel_r origins, y averaged to one wheel
-            .pivot_to_wheel_mm = {.x_mm = -209.55f, .y_mm = 0.0f, .z_mm = 12.70f},
-            .wheel_radius_mm = 101.07f, // rear_caster_wheel_r collision cylinder
-            .min_arm_deg = -45.0f,      // rear_caster_swing_arm limits
-            .max_arm_deg = 45.0f,
-        },
-
-    // Pins relative to the swing-arm pivot, in the arm's (x, z) plane.
-    // Arm pin: motor_elevator_l origin. Plate pin: motor_elevator_pivot_l origin.
-    // TODO(bench): confirm the plate pin from CAD. motor_elevator_rod_link_l is the other
-    // candidate (50.8 mm higher) and changes stroke by up to ~13 mm at the ends of travel.
-    // TODO(bench): retracted length. Placeholder = pin-to-pin length at arm angle −45°,
-    // to 0.01 mm (287.5836).
-    .main_left_linkage =
-        {
-            .arm_pin_x_mm = -103.72f,
-            .arm_pin_z_mm = 126.68f,
-            .plate_pin_x_mm = 298.85f,
-            .plate_pin_z_mm = 109.69f,
-            .retracted_length_mm = 287.58f,
-        },
-    .main_right_linkage =
-        {
-            .arm_pin_x_mm = -103.72f,
-            .arm_pin_z_mm = 126.68f,
-            .plate_pin_x_mm = 298.85f,
-            .plate_pin_z_mm = 109.69f,
-            .retracted_length_mm = 287.58f,
-        },
-
-    // dw_main_plate_l / dw_main_plate_r limits.
-    // TODO(bench): Demo-Software's calibrated carriage range was 0–300 mm.
-    .min_carriage_mm = -400.0f,
-    .max_carriage_mm = 400.0f,
-
-    // Ground clearance of the swing-arm pivots, from the pivot heights above. 0 only keeps the
-    // pivots themselves out of the floor (with a level seat, elevation down to -8.89 mm, the rear
-    // caster pivot's height).
-    // TODO(bench): measure the lowest chassis / carriage-plate point below each pivot and the
-    // margin wanted, and raise this to match.
-    .min_pivot_clearance_mm = 0.0f,
-
-    // TODO(bench): every transmission below is a placeholder (1 mm per rev, 1:1, no offset)
-    // until the actuator lead, gear ratios and directions are measured.
-    .main_left_transmission = Transmission::linear(1.0f, 1.0f),
-    .main_right_transmission = Transmission::linear(1.0f, 1.0f),
-    // Encoder sits after the shock, on the swing arm: 1:1 is real; sign and offset are not.
-    .rear_caster_transmission = Transmission::rotary(1.0f),
-    .left_carriage_transmission = Transmission::linear(1.0f, 1.0f),
-    .right_carriage_transmission = Transmission::linear(1.0f, 1.0f),
-};
-
-/// @brief Swing-arm angle at each end of the seat legs' calibrated ranges (SeatControl).
-///
-/// To calibrate one leg: in the control panel's Calibration tab, lift its clamp, jog it to each
-/// mechanical end and note the counts, then save them as its range. Then set the two angles
-/// here: the arm angle at the lower count and at the higher count.
-// Measured on the chair at both range ends (tape-measured pivot and axle heights above the
-// floor, chassis tilt from a digital protractor): seat lowest at ML's higher count, MR's and RC's
-// lower counts; seat highest at the other ends. The model's pitch at both ends is within ~1° of
-// the measured tilt.
-inline constexpr SeatLegCalibration seat_leg_calibration{
-    .main_left = {.arm_deg_at_min_counts = -35.6f, .arm_deg_at_max_counts = 0.5f},
-    .main_right = {.arm_deg_at_min_counts = 0.5f, .arm_deg_at_max_counts = -35.6f},
-    .rear_caster = {.arm_deg_at_min_counts = -18.1f, .arm_deg_at_max_counts = 23.9f},
-    // The main legs' encoders sit on the swing-arm pivot: counts are linear in arm angle.
-    .main_leg_encoder_on_actuator = false,
-};
 
 /// @brief How often the seat task checks for a new seat target and, while the seat legs move,
 /// reports where the seat is.

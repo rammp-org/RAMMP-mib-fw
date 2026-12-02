@@ -3,19 +3,22 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <ctime>
 #include <condition_variable>
+#include <ctime>
 #include <limits>
 #include <mutex>
 #include <span>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
 
 #include "MIBconfig.hpp"
-#include "esp_heap_caps.h"
 #include "format.hpp"
+#include "motor_names.hpp"
+#include "esp_heap_caps.h"
 #include "sdkconfig.h"
+#include "seat_tf.hpp"
 
 using namespace std::chrono_literals;
 
@@ -26,17 +29,17 @@ using namespace std::chrono_literals;
 namespace {
 /// Fixed writers: MibStatus, Diagnostics, Motors, estop-core's EStop and SPDP.
 constexpr size_t kFixedWriters = 5;
-/// Reliable, so stateful, writers: /base/odom, /tf, /base/battery_state, and the
-/// ArbitrationServer's /base/control_status and three service replies. In the stateful and
-/// per-participant limits, not the stateless one.
-constexpr size_t kReliableWriters = 7;
+/// Reliable, so stateful, writers: /base/odom, /tf, /base/battery_state, /base/joint_states,
+/// and the ArbitrationServer's /base/control_status and three service replies. In the stateful
+/// and per-participant limits, not the stateless one.
+constexpr size_t kReliableWriters = 8;
 /// Reliable readers: the ArbitrationServer's three service requests. In the stateful and
 /// per-participant limits and the reader callbacks, not the stateless one.
 constexpr size_t kReliableReaders = 3;
-/// Fixed readers: the joystick's XYTwist, SeatCommand, DriveCommand and MotorJog,
-/// the external controller's TwistSetpoint, estop-core's EStop, SPDP and push assist board's
-/// HandleForce.
-constexpr size_t kFixedReaders = 8;
+/// Fixed readers: the joystick's XYTwist, SeatCommand (old raw-DDS name), DriveCommand and
+/// MotorJog, SeatCommand under its ROS 2 name, the external controller's TwistSetpoint,
+/// estop-core's EStop, SPDP and push assist board's HandleForce.
+constexpr size_t kFixedReaders = 9;
 /// SEDP's publication and subscription endpoints: in the per-participant limits only.
 constexpr size_t kSedpEndpoints = 2;
 constexpr size_t kWriters = 2 * rammp::kAxisCount + kFixedWriters;
@@ -72,34 +75,6 @@ float hottest_temp(const rammp::MotorState &state) {
   return *std::max_element(state.temps.begin(), state.temps.end());
 }
 
-/// FaultCode's name for the logs; "?" for a code this build does not know.
-const char *fault_name(rammp::FaultCode code) {
-  switch (code) {
-  case rammp::FaultCode::NONE:
-    return "NONE";
-  case rammp::FaultCode::WATCHDOG:
-    return "WATCHDOG";
-  case rammp::FaultCode::OVERCURRENT:
-    return "OVERCURRENT";
-  case rammp::FaultCode::VDS_OCP:
-    return "VDS_OCP";
-  case rammp::FaultCode::OVERTEMP:
-    return "OVERTEMP";
-  case rammp::FaultCode::ENCODER:
-    return "ENCODER";
-  case rammp::FaultCode::DRV_FAULT:
-    return "DRV_FAULT";
-  case rammp::FaultCode::UNASSIGNED_AXIS:
-    return "UNASSIGNED_AXIS";
-  case rammp::FaultCode::SAMPLER:
-    return "SAMPLER";
-  case rammp::FaultCode::HALL:
-    return "HALL";
-  case rammp::FaultCode::STALL:
-    return "STALL";
-  }
-  return "?";
-}
 } // namespace
 
 static_assert(CONFIG_RTPS_LIMIT_NUM_STATELESS_WRITERS >= kWriters,
@@ -265,17 +240,23 @@ bool MibSystem::initialize_pubsub() {
     return false;
   }
 
-  seat_command_subscriber_ = std::make_unique<espp::Subscriber<rammp::SeatCommand>>(
-      mib_.rtps_participant(), espp::Subscriber<rammp::SeatCommand>::Config{
-                                   .topic = rammp::kJoystickSeatCommand.name,
-                                   .type_name = rammp::kJoystickSeatCommand.type,
-                                   .reliability = Reliability::BEST_EFFORT,
-                                   .on_message = [this](const rammp::SeatCommand &command) {
-                                     handle_seat_control_command(command);
-                                   }});
-
-  if (!seat_command_subscriber_->is_valid()) {
-    logger_.error("Failed to create MIB RTPS seat command subscriber");
+  // Seat requests: under the ROS 2 names (rt/rammp/seat_command), which the Jetson and a
+  // moved joystick send, and under the joystick's old raw-DDS names until pace-hmi-fw moves.
+  // Same struct, same handler. Best-effort, so a default (reliable) ROS 2 publisher matches.
+  auto seat_subscriber = [this](const rammp::Topic<rammp::SeatCommand> &topic) {
+    return std::make_unique<espp::Subscriber<rammp::SeatCommand>>(
+        mib_.rtps_participant(), espp::Subscriber<rammp::SeatCommand>::Config{
+                                     .topic = topic.name,
+                                     .type_name = topic.type,
+                                     .reliability = Reliability::BEST_EFFORT,
+                                     .on_message = [this](const rammp::SeatCommand &command) {
+                                       handle_seat_control_command(command);
+                                     }});
+  };
+  seat_command_subscriber_ = seat_subscriber(rammp::kSeatCommand);
+  joystick_seat_command_subscriber_ = seat_subscriber(rammp::kJoystickSeatCommand);
+  if (!seat_command_subscriber_->is_valid() || !joystick_seat_command_subscriber_->is_valid()) {
+    logger_.error("Failed to create MIB RTPS seat command subscribers");
     return false;
   }
 
@@ -409,6 +390,17 @@ bool MibSystem::initialize_pubsub() {
     return false;
   }
 
+  // RELIABLE: robot_state_publisher subscribes reliable.
+  joint_state_publisher_ = std::make_unique<espp::Publisher<rammp::JointState>>(
+      mib_.rtps_participant(),
+      espp::Publisher<rammp::JointState>::Config{.topic = rammp::kBaseJointStates.name,
+                                                 .type_name = rammp::kBaseJointStates.type,
+                                                 .reliability = Reliability::RELIABLE});
+  if (!joint_state_publisher_->is_valid()) {
+    logger_.error("Failed to create the joint state publisher");
+    return false;
+  }
+
   // The Arbiter's services and status topic (all reliable; see the counts above).
   arbitration_server_ = std::make_unique<mib::ArbitrationServer>(
       mib::ArbitrationServer::Config{.arbiter = arbiter_, .participant = mib_.rtps_participant()});
@@ -460,7 +452,12 @@ void MibSystem::handle_push_assist_force(const rammp::HandleForce &force) {
   // Over full scale: scale both down together, so the turn radius holds
   // (as DriveController::set_velocity does).
   const float scale = std::max({1.0f, std::fabs(linear), std::fabs(angular)});
-  drive_controller_.set_target(linear / scale, angular / scale);
+  // The same rule as the stick: never one wheel on its own.
+  if (drive_boards_ready()) {
+    drive_controller_.set_target(linear / scale, angular / scale);
+  } else {
+    drive_controller_.stop();
+  }
   //--------------------------------placeholder until Alex's conversion code is
   // implemented--------------------------------
 
@@ -495,7 +492,11 @@ void MibSystem::apply_stick(const rammp::XYTwist &sample) {
     // stick frame is converted to the base frame. If the chair turns the wrong way, the
     // cause is on the chair (the HMI's "Stick left/right" mirror, which must stay off, a
     // swapped drive board, or the wheel invert flags), not this sign. See #59.
-    drive_controller_.set_target(sample.y, -sample.x);
+    if (drive_boards_ready()) {
+      drive_controller_.set_target(sample.y, -sample.x);
+    } else {
+      drive_controller_.stop();
+    }
     break;
   case SystemState::AUTONOMOUS:
     // Touching the joystick ends autonomy and hands control back to the joystick.
@@ -615,7 +616,12 @@ void MibSystem::handle_autonomy_setpoint(float linear_mps, float angular_radps) 
       logger_.warn("Dropping non-finite twist setpoint");
       break;
     }
-    drive_controller_.set_velocity(linear_mps, angular_radps);
+    // The same rule as the stick: never one wheel on its own.
+    if (drive_boards_ready()) {
+      drive_controller_.set_velocity(linear_mps, angular_radps);
+    } else {
+      drive_controller_.stop();
+    }
     twist_until_ = std::chrono::steady_clock::now() + mib::config::twist_setpoint_timeout;
     break;
   }
@@ -646,35 +652,280 @@ void MibSystem::leave_push_assist_if_lapsed() {
   logger_.warn("Handle forces went quiet: leaving PUSH_ASSIST - back to IDLE");
 }
 
-bool MibSystem::handle_seat_control_command(const rammp::SeatCommand &command) {
-  if (state_.load() != SystemState::IDLE) {
-    logger_.warn("Ignoring seat control command while system is not IDLE");
-    return false;
-  }
+namespace {
+using Leg = mib::config::Leg;
+constexpr std::array kSeatLegs{Leg::MAIN_LEFT, Leg::MAIN_RIGHT, Leg::REAR_CASTER};
 
-  std::lock_guard<std::mutex> lock(seat_state_mutex_);
-  switch (command.axis) {
-  case rammp::SeatAxis::FRONT_BACK_TILT:
-    seat_state_.front_back_tilt = command.target;
-    break;
-  case rammp::SeatAxis::LATERAL_TILT:
-    seat_state_.lateral_tilt = command.target;
-    break;
-  case rammp::SeatAxis::ELEVATION:
-    seat_state_.elevation = command.target;
-    break;
-  case rammp::SeatAxis::TRANSLATION:
-    seat_state_.translation = command.target;
-    break;
-  default:
-    logger_.warn("Ignoring unknown seat axis {}", static_cast<uint8_t>(command.axis));
-    return false;
-  }
+const std::optional<mib::SeatLegMap> &seat_map() {
+  constexpr auto &ends = mib::config::seat_count_ends;
+  static const auto map = mib::SeatLegMap::create(
+      mib::config::seat_geometry, mib::config::seat_leg_calibration, {ends[0].min, ends[0].max},
+      {ends[1].min, ends[1].max}, {ends[2].min, ends[2].max});
+  return map;
+}
+} // namespace
 
-  drive_controller_.set_seat_target(static_cast<uint8_t>(command.axis), command.target);
-  logger_.info("Seat control command applied: axis={} target={} - placeholder",
-               static_cast<uint8_t>(command.axis), command.target);
+bool MibSystem::seat_motion_allowed() const {
+  return state_.load() == SystemState::IDLE && !latch_.is_active() && !ota_active_.load();
+}
+
+bool MibSystem::legs_idle_for_elevation() {
+  if (!leg_task_ready_)
+    return false;
+  for (const auto &row : mib::config::actuators) {
+    auto &leg = mib_.actuator(row.leg);
+    if (leg.moving() || leg.calibration_mode())
+      return false;
+  }
+  for (auto id : kSeatLegs) {
+    const auto &leg = mib_.actuator(id);
+    const auto limits = leg.range();
+    const auto &profile = leg.config().profile;
+    if (!leg.ready() || limits.min >= limits.max || !profile.velocity || !profile.acceleration)
+      return false;
+  }
   return true;
+}
+
+std::optional<std::array<mib::SeatAxisProfile, 3>>
+MibSystem::elevation_profile(const std::array<int32_t, 3> &from, const std::array<int32_t, 3> &to) {
+  std::array<mib::SeatAxisTravel, 3> travel{};
+  for (size_t i = 0; i < travel.size(); ++i) {
+    const auto &leg = mib_.actuator(kSeatLegs[i]);
+    const auto range = leg.range();
+    const auto &config = leg.config();
+    travel[i] = {from[i],
+                 to[i],
+                 range.min,
+                 range.max,
+                 config.tolerance,
+                 config.profile.velocity,
+                 config.profile.acceleration};
+  }
+  return mib::seat_group_profile(travel);
+}
+
+std::optional<mib::SeatPose>
+MibSystem::measured_seat(std::array<int32_t, 3> *counts,
+                         std::chrono::steady_clock::time_point *oldest) {
+  // The three-leg model assumes the carriages stay at their verified zero.
+  if (!leg_task_ready_ || !mib::config::seat_carriages_fixed_at_zero ||
+      mib::config::actuator_config(Leg::LEFT_CARRIAGE).commissioned ||
+      mib::config::actuator_config(Leg::RIGHT_CARRIAGE).commissioned || !seat_map())
+    return std::nullopt;
+  std::array<int32_t, 3> samples{};
+  auto oldest_sample = std::chrono::steady_clock::time_point::max();
+  // One idle encoder per refresh. Allow one slot of scheduling slack.
+  constexpr auto max_age = mib::config::leg_position_refresh * (mib::config::leg_count + 1);
+  for (size_t i = 0; i < samples.size(); ++i) {
+    auto &leg = mib_.actuator(kSeatLegs[i]);
+    const auto sample = leg.fresh_position(max_age);
+    if (!sample)
+      return std::nullopt;
+    samples[i] = sample->counts;
+    oldest_sample = std::min(oldest_sample, sample->acquired);
+  }
+  const auto pose = seat_map()->pose_at({samples[0], samples[1], samples[2]}, 0.0f);
+  if (!pose || !std::isfinite(pose->elevation_mm) || !std::isfinite(pose->pitch_deg) ||
+      !std::isfinite(pose->roll_deg))
+    return std::nullopt;
+  if (std::chrono::steady_clock::now() - oldest_sample > max_age)
+    return std::nullopt;
+  if (counts)
+    *counts = samples;
+  if (oldest)
+    *oldest = oldest_sample;
+  return pose;
+}
+
+bool MibSystem::fresh_seat_counts(std::array<int32_t, 3> *counts) {
+  if (!leg_task_ready_)
+    return false;
+  constexpr auto max_age = mib::config::leg_position_refresh * (mib::config::leg_count + 1);
+  for (size_t i = 0; i < kSeatLegs.size(); ++i) {
+    const auto sample = mib_.actuator(kSeatLegs[i]).fresh_position(max_age);
+    if (!sample)
+      return false;
+    (*counts)[i] = sample->counts;
+  }
+  return true;
+}
+
+bool MibSystem::request_seat_counts(const mib::SeatLegCounts &target, std::string *reason) {
+  auto refuse = [&](const char *why) {
+    if (reason)
+      *reason = why;
+    logger_.warn("Seat counts request refused: {}", why);
+    return false;
+  };
+  if (!seat_motion_allowed())
+    return refuse("seat requires IDLE, clear e-stop and no OTA");
+  // The three-leg group assumes the carriages hold still.
+  if (mib::config::actuator_config(Leg::LEFT_CARRIAGE).commissioned ||
+      mib::config::actuator_config(Leg::RIGHT_CARRIAGE).commissioned)
+    return refuse("carriages must be uncommissioned for a three-leg group move");
+  std::unique_lock lock(leg_command_mutex_, std::try_to_lock);
+  if (!lock || elevation_reserved_ || !legs_idle_for_elevation())
+    return refuse("legs unavailable or busy");
+  std::array<int32_t, 3> from{};
+  if (!fresh_seat_counts(&from))
+    return refuse("needs fresh ML/MR/RC feedback");
+  if (!elevation_profile(from, {target.main_left, target.main_right, target.rear_caster}))
+    return refuse("seat travel exceeds installed limits");
+  elevation_request_ = target;
+  elevation_outcome_ = mib::Actuator::Outcome::MOVING;
+  elevation_reserved_ = true;
+  return true;
+}
+
+rammp::SeatState MibSystem::measured_seat_state(bool *valid, bool *ready) {
+  const auto pose = measured_seat();
+  if (valid)
+    *valid = pose.has_value();
+  if (ready)
+    *ready = pose && seat_motion_allowed() && !elevation_reserved_ && legs_idle_for_elevation();
+  if (!pose) {
+    constexpr float missing = std::numeric_limits<float>::quiet_NaN();
+    return {missing, missing, missing, missing};
+  }
+  return {pose->pitch_deg, pose->roll_deg, pose->elevation_mm, pose->translation_mm};
+}
+
+bool MibSystem::handle_seat_control_command(const rammp::SeatCommand &command,
+                                            std::string *reason) {
+  auto refuse = [&](const char *why) {
+    if (reason)
+      *reason = why;
+    logger_.warn("Seat request refused: {}", why);
+    return false;
+  };
+  if (!seat_motion_allowed())
+    return refuse("seat requires IDLE, clear e-stop and no OTA");
+  if (!std::isfinite(command.target))
+    return refuse("non-finite seat target");
+  if (command.axis != rammp::SeatAxis::ELEVATION) {
+    switch (command.axis) {
+    case rammp::SeatAxis::FRONT_BACK_TILT:
+    case rammp::SeatAxis::LATERAL_TILT:
+    case rammp::SeatAxis::TRANSLATION:
+      drive_controller_.set_seat_target(static_cast<uint8_t>(command.axis), command.target);
+      return true;
+    default:
+      return refuse("unknown seat axis");
+    }
+  }
+  if (command.target < mib::config::seat_min_elevation_mm ||
+      command.target > mib::config::seat_max_elevation_mm)
+    return refuse("elevation outside the surveyed range");
+  std::unique_lock lock(leg_command_mutex_, std::try_to_lock);
+  if (!lock || elevation_reserved_ || !legs_idle_for_elevation())
+    return refuse("legs unavailable or busy");
+  std::array<int32_t, 3> from{};
+  if (!measured_seat(&from))
+    return refuse("seat needs verified calibration and fresh ML/MR/RC feedback");
+  const auto target = seat_map()->counts_for({.elevation_mm = command.target});
+  if (!target)
+    return refuse("height unreachable with seat level");
+  if (!elevation_profile(from, {target->main_left, target->main_right, target->rear_caster}))
+    return refuse("seat travel exceeds installed limits");
+  elevation_request_ = *target;
+  elevation_outcome_ = mib::Actuator::Outcome::MOVING;
+  elevation_reserved_ = true;
+  return true;
+}
+
+// The leg task owns group startup and rollback. No actuator is polled between
+// individual starts, so a refused start cannot release a partial group to run.
+void MibSystem::stop_elevation() {
+  elevation_request_.reset();
+  bool stopped = true;
+  for (size_t i = 0; i < kSeatLegs.size(); ++i) {
+    if (!elevation_started_[i])
+      continue;
+    if (mib_.actuator(kSeatLegs[i]).stop())
+      elevation_started_[i] = false;
+    else
+      stopped = false;
+  }
+  if (stopped) elevation_outcome_ = mib::Actuator::Outcome::STOPPED;
+  elevation_stopping_ = !stopped;
+  elevation_reserved_ = !stopped;
+}
+
+void MibSystem::step_elevation() {
+  if (!elevation_reserved_)
+    return;
+  std::lock_guard<std::mutex> lock(leg_command_mutex_);
+  std::array<int32_t, 3> from{};
+  if (elevation_stopping_ || !seat_motion_allowed() || !fresh_seat_counts(&from)) {
+    stop_elevation();
+    return;
+  }
+  if (elevation_request_) {
+    const auto target = *elevation_request_;
+    elevation_request_.reset();
+    const std::array to{target.main_left, target.main_right, target.rear_caster};
+    if (!legs_idle_for_elevation()) {
+      stop_elevation();
+      return;
+    }
+    // Fresh, stationary samples for planning, before any drive can enable.
+    for (auto id : kSeatLegs) {
+      int32_t median, spread;
+      auto &leg = mib_.actuator(id);
+      if (!seat_motion_allowed() || !leg.read_position_median(median, spread) ||
+          spread > leg.config().max_start_spread) {
+        stop_elevation();
+        return;
+      }
+    }
+    const auto plan = fresh_seat_counts(&from) ? elevation_profile(from, to) : std::nullopt;
+    if (!plan) {
+      stop_elevation();
+      return;
+    }
+    for (size_t i = 0; i < to.size(); ++i) {
+      const auto profile = (*plan)[i];
+      if (!profile.velocity)
+        continue;
+      auto &leg = mib_.actuator(kSeatLegs[i]);
+      if (!seat_motion_allowed() ||
+          !leg.move_absolute(to[i], {profile.velocity, profile.acceleration})) {
+        stop_elevation();
+        return;
+      }
+      elevation_started_[i] = true;
+    }
+    elevation_deadline_ = std::chrono::steady_clock::now() + 30s;
+  }
+  if (std::chrono::steady_clock::now() >= elevation_deadline_) {
+    stop_elevation();
+    return;
+  }
+  bool complete = true;
+  for (size_t i = 0; i < kSeatLegs.size(); ++i) {
+    if (!elevation_started_[i])
+      continue;
+    auto &leg = mib_.actuator(kSeatLegs[i]);
+    if (!seat_motion_allowed() || !leg.poll()) {
+      stop_elevation();
+      return;
+    }
+    const auto outcome = leg.move_result().outcome;
+    if (outcome == mib::Actuator::Outcome::MOVING)
+      complete = false;
+    else if (outcome != mib::Actuator::Outcome::ARRIVED) {
+      stop_elevation();
+      return;
+    }
+  }
+  if (complete) {
+    elevation_outcome_ = mib::Actuator::Outcome::ARRIVED;
+    elevation_started_.fill(false);
+    elevation_reserved_ = false;
+  } else if (!seat_motion_allowed()) {
+    stop_elevation();
+  }
 }
 
 bool MibSystem::handle_drive_command(const rammp::DriveCommand &command) {
@@ -782,26 +1033,124 @@ bool MibSystem::handle_drive_command(const rammp::DriveCommand &command) {
 }
 
 void MibSystem::handle_motor_state(size_t index, const rammp::MotorState &state) {
-  std::lock_guard<std::mutex> lock(motor_state_mutex_);
-  const rammp::AxisId id = rammp::kAxes[index].id;
-  if (id == rammp::AxisId::DRIVE_LEFT || id == rammp::AxisId::DRIVE_RIGHT) {
-    // A board counts its shaft angle from boot, so a first report or a reboot
-    // (uptime going backwards) restarts the angle. uptime_ms wrapping also looks
-    // like a reboot, which only costs one odometry step.
-    if (motor_state_times_[index] == std::chrono::steady_clock::time_point{} ||
-        state.uptime_ms < motor_states_[index].uptime_ms) {
-      odometry_resync_ = true;
+  bool changed = false;
+  {
+    std::lock_guard<std::mutex> lock(motor_state_mutex_);
+    const rammp::MotorState &previous = motor_states_[index];
+    const bool first_report = motor_state_times_[index] == std::chrono::steady_clock::time_point{};
+    changed =
+        first_report || state.state != previous.state || state.fault_code != previous.fault_code;
+    const rammp::AxisId id = rammp::kAxes[index].id;
+    if (id == rammp::AxisId::DRIVE_LEFT || id == rammp::AxisId::DRIVE_RIGHT) {
+      // A board counts its shaft angle from boot, so a first report or a reboot
+      // (uptime going backwards) restarts the angle. uptime_ms wrapping also looks
+      // like a reboot, which only costs one odometry step.
+      if (first_report || state.uptime_ms < previous.uptime_ms) {
+        odometry_resync_ = true;
+      }
+      drive_state_updated_ = true;
     }
-    drive_state_updated_ = true;
+    motor_states_[index] = state;
+    motor_state_times_[index] = std::chrono::steady_clock::now();
+    // The 2 Hz drive status prints and resets these: the boards publish at 50 Hz, so a
+    // current spike between two status lines would otherwise never reach the log.
+    motor_peak_iq_[index] = std::max(motor_peak_iq_[index], std::fabs(state.iq));
+    // A board that turns or pushes draws on the battery: its voltage reads low until it has
+    // rested (battery_rest_after).
+    if (std::fabs(state.velocity) > mib::config::battery_load_velocity_radps ||
+        std::fabs(state.iq) > mib::config::battery_load_current_a) {
+      battery_load_seen_.store(motor_state_times_[index].time_since_epoch().count());
+    }
   }
-  motor_states_[index] = state;
-  motor_state_times_[index] = std::chrono::steady_clock::now();
-  // A board that turns or pushes draws on the battery: its voltage reads low until it has
-  // rested (battery_rest_after).
-  if (std::fabs(state.velocity) > mib::config::battery_load_velocity_radps ||
-      std::fabs(state.iq) > mib::config::battery_load_current_a) {
-    battery_load_seen_.store(motor_state_times_[index].time_since_epoch().count());
+  // Every board state or fault change, so a trip is in the log next to the drive status
+  // lines that led up to it.
+  if (changed) {
+    const std::string line = fmt::format(
+        "Motor {} state={} fault={} iq={:.1f} A vel={:.2f} rad/s vbus={:.1f} V drv=0x{:04x} "
+        "fw={}.{}.{}",
+        rammp::kAxes[index].segment, mib::board_state_name(state.state),
+        mib::fault_name(state.fault_code), state.iq, state.velocity, state.vbus, state.drv_status,
+        state.fw_version >> 24, (state.fw_version >> 16) & 0xFF, state.fw_version & 0xFFFF);
+    if (state.fault_code == rammp::FaultCode::NONE) {
+      logger_.info("{}", line);
+    } else {
+      logger_.warn("{}", line);
+    }
   }
+}
+
+bool MibSystem::update_rest_mode(bool at_rest, float fastest_wheel_radps,
+                                 const std::array<float, 2> &positions) {
+  const RestMode before = rest_mode_;
+  float travel = 0.0f;
+  if (!at_rest) {
+    rest_mode_ = RestMode::DRIVING;
+    rest_ticks_ = 0;
+  } else if (rest_mode_ == RestMode::DRIVING) {
+    // Still slowing under power, but not long enough for the boards' hold to start rocking.
+    if (fastest_wheel_radps < mib::config::drive_coast_enter_radps ||
+        ++rest_ticks_ >= mib::config::drive_coast_enter_ticks) {
+      rest_mode_ = RestMode::COASTING;
+      coast_start_positions_ = positions;
+    }
+  } else if (rest_mode_ == RestMode::COASTING) {
+    travel = std::max(std::fabs(positions[0] - coast_start_positions_[0]),
+                      std::fabs(positions[1] - coast_start_positions_[1]));
+    if (travel > mib::config::drive_roll_guard_travel_rad) {
+      rest_mode_ = RestMode::HOLDING;
+    }
+  }
+  if (rest_mode_ != before) {
+    if (rest_mode_ == RestMode::HOLDING) {
+      logger_.warn("Roll guard: a wheel rolled {:.2f} rad while coasting; holding until the "
+                   "stick moves",
+                   travel);
+    } else {
+      logger_.info("Drive at rest: {} (fastest wheel {:.2f} rad/s)",
+                   rest_mode_ == RestMode::COASTING ? "coasting" : "driving", fastest_wheel_radps);
+    }
+  }
+  return rest_mode_ == RestMode::COASTING;
+}
+
+std::string MibSystem::drive_boards_summary() const {
+  const auto now = std::chrono::steady_clock::now();
+  std::string out;
+  std::lock_guard<std::mutex> lock(motor_state_mutex_);
+  for (size_t i = 0; i < rammp::kAxisCount; i++) {
+    const rammp::AxisId id = rammp::kAxes[i].id;
+    if (id != rammp::AxisId::DRIVE_LEFT && id != rammp::AxisId::DRIVE_RIGHT) {
+      continue;
+    }
+    const bool fresh = motor_state_times_[i] != std::chrono::steady_clock::time_point{} &&
+                       now - motor_state_times_[i] < mib::config::motor_state_timeout;
+    out += fmt::format("{}{} {}", out.empty() ? "" : ", ", rammp::kAxes[i].segment,
+                       !fresh ? "silent"
+                              : (motor_states_[i].state == rammp::BoardState::FAULT
+                                     ? mib::fault_name(motor_states_[i].fault_code)
+                                     : "ok"));
+  }
+  return out;
+}
+
+bool MibSystem::drive_boards_ready() const {
+  if (!mib::config::drive_requires_both_boards) {
+    return true;
+  }
+  const auto now = std::chrono::steady_clock::now();
+  std::lock_guard<std::mutex> lock(motor_state_mutex_);
+  for (size_t i = 0; i < rammp::kAxisCount; i++) {
+    const rammp::AxisId id = rammp::kAxes[i].id;
+    if (id != rammp::AxisId::DRIVE_LEFT && id != rammp::AxisId::DRIVE_RIGHT) {
+      continue;
+    }
+    const bool fresh = motor_state_times_[i] != std::chrono::steady_clock::time_point{} &&
+                       now - motor_state_times_[i] < mib::config::motor_state_timeout;
+    if (!fresh || motor_states_[i].state == rammp::BoardState::FAULT) {
+      return false;
+    }
+  }
+  return true;
 }
 
 void MibSystem::handle_motor_jog(const rammp::MotorJog &jog) {
@@ -850,10 +1199,7 @@ void MibSystem::publish_system_state() {
     break;
   }
 
-  {
-    std::lock_guard<std::mutex> lock(seat_state_mutex_);
-    status.current_seat_state = seat_state_;
-  }
+  status.current_seat_state = measured_seat_state();
 
   // Speed is the average of the commanded wheel speeds, matching what
   // publish_motor_commands() sends: zero unless the chair is driving.
@@ -935,10 +1281,31 @@ void MibSystem::log_drive_status() {
     right_rad_per_second = wheel_speeds.right_rpm * kRpmToRadPerSecond;
   }
 
-  logger_.info(
-      "Drive status: state={} joystick x={} y={} twist={} motor left={} rad/s right={} rad/s",
-      state_name, joystick.x, joystick.y, joystick.twist, left_rad_per_second,
-      right_rad_per_second);
+  // What the drive boards report back: measured wheel speed and the largest |iq| since
+  // the last status line. "none" means no MotorState has arrived from that board.
+  std::string measured;
+  {
+    std::lock_guard<std::mutex> lock(motor_state_mutex_);
+    for (size_t i = 0; i < rammp::kAxisCount; i++) {
+      const rammp::AxisId id = rammp::kAxes[i].id;
+      if (id != rammp::AxisId::DRIVE_LEFT && id != rammp::AxisId::DRIVE_RIGHT) {
+        continue;
+      }
+      if (motor_state_times_[i] == std::chrono::steady_clock::time_point{}) {
+        measured += fmt::format(" {}=none", rammp::kAxes[i].segment);
+      } else {
+        const rammp::MotorState &m = motor_states_[i];
+        measured += fmt::format(" {}={:.2f} rad/s iq_peak={:.1f} A {}", rammp::kAxes[i].segment,
+                                m.velocity, motor_peak_iq_[i], mib::fault_name(m.fault_code));
+      }
+      motor_peak_iq_[i] = 0.0f;
+    }
+  }
+
+  logger_.info("Drive status: state={} joystick x={} y={} twist={} motor left={} rad/s right={} "
+               "rad/s measured{}",
+               state_name, joystick.x, joystick.y, joystick.twist, left_rad_per_second,
+               right_rad_per_second, measured);
 }
 
 void MibSystem::start_leg_task() {
@@ -969,6 +1336,7 @@ void MibSystem::start_leg_task() {
   });
   leg_next_wake_ = std::chrono::steady_clock::now();
   leg_task_->start();
+  leg_task_ready_ = true;
 }
 
 void MibSystem::run_leg_step() {
@@ -977,8 +1345,9 @@ void MibSystem::run_leg_step() {
   // so an e-stop stops a leg within one tick. Stopping is disabling voltage: the EHAs cannot be
   // back-driven, and the streamed target ends with the move, so nothing resumes when the drive is
   // enabled.
-  const bool may_move =
-      state_.load() == SystemState::IDLE && !latch_.is_active() && !ota_active_.load();
+  const bool group_tick = elevation_reserved_.load();
+  if (group_tick) step_elevation();
+  const bool may_move = seat_motion_allowed();
   if (!may_move) {
     for (size_t i = 0; i < mib::config::leg_count; i++) {
       auto &actuator = mib_.actuator(static_cast<mib::config::Leg>(i));
@@ -989,7 +1358,7 @@ void MibSystem::run_leg_step() {
       }
     }
   }
-  mib_.poll_actuators();
+  if (!group_tick) mib_.poll_actuators();
   mib_.save_actuator_positions();
 
   // One idle leg's encoder at a time, for the status JSON (a moving leg's ticks read it).
@@ -1150,7 +1519,11 @@ void MibSystem::publish_battery_state() {
 
 mib::Actuator *MibSystem::leg_for_command(uint8_t leg, bool needs_motion, const char *what,
                                           std::string &why) {
-  if (!mib_.actuators_ready()) {
+  if (elevation_reserved_) {
+    why = "seat elevation in progress";
+    return nullptr;
+  }
+  if (!leg_task_ready_) {
     why = "leg actuators are not up (CAN)";
     return nullptr;
   }
@@ -1179,6 +1552,11 @@ mib::Actuator *MibSystem::leg_for_command(uint8_t leg, bool needs_motion, const 
 }
 
 bool MibSystem::move_leg(uint8_t leg, int32_t counts, bool relative, std::string &why) {
+  std::unique_lock lock(leg_command_mutex_, std::try_to_lock);
+  if (!lock) {
+    why = "another leg command is in progress";
+    return false;
+  }
   auto *actuator = leg_for_command(leg, true, "legs move", why);
   if (!actuator) {
     return false;
@@ -1193,6 +1571,11 @@ bool MibSystem::move_leg(uint8_t leg, int32_t counts, bool relative, std::string
 }
 
 bool MibSystem::jog_leg(uint8_t leg, int32_t delta, std::string &why) {
+  std::unique_lock lock(leg_command_mutex_, std::try_to_lock);
+  if (!lock) {
+    why = "another leg command is in progress";
+    return false;
+  }
   auto *actuator = leg_for_command(leg, true, "legs jog", why);
   if (!actuator) {
     return false;
@@ -1205,6 +1588,11 @@ bool MibSystem::jog_leg(uint8_t leg, int32_t delta, std::string &why) {
 }
 
 bool MibSystem::set_leg_calibration(uint8_t leg, bool on, std::string &why) {
+  std::unique_lock lock(leg_command_mutex_, std::try_to_lock);
+  if (!lock) {
+    why = "another leg command is in progress";
+    return false;
+  }
   auto *actuator = leg_for_command(leg, false, "calibration mode changes", why);
   if (!actuator) {
     return false;
@@ -1222,6 +1610,11 @@ bool MibSystem::set_leg_range(uint8_t leg, int32_t min_counts, int32_t max_count
                               std::string &why) {
   if (min_counts >= max_counts) {
     why = "min must be below max";
+    return false;
+  }
+  std::unique_lock lock(leg_command_mutex_, std::try_to_lock);
+  if (!lock) {
+    why = "another leg command is in progress";
     return false;
   }
   auto *actuator = leg_for_command(leg, false, "leg ranges change", why);
@@ -1268,19 +1661,22 @@ void MibSystem::start_imu_task() {
 }
 
 bool MibSystem::update_imu() {
+  // An OTA erases and writes flash for seconds: the bus stalls, the read fails, and the
+  // recovery below is the risky part. The MIB reboots after the update anyway.
+  if (ota_active_.load()) {
+    return true;
+  }
   auto *imu = mib_.imu();
   std::error_code ec;
   // A BNO055 that lost power comes back in CONFIG mode and reads all zeros
   // without a bus error, so after any failed read, run init() again first.
-  // Probe once before init(): init() polls the chip ID 20 times, and each
-  // failed poll logs an I2C error, which floods the console while it is unplugged.
+  // No probe() first: espp's I2c::probe_device() after a failed transfer on this bus
+  // corrupted the I2c mutex and panicked the MIB (Load access fault in
+  // pthread_mutex_unlock, 2026-11-01). init() reads the chip ID itself; an unplugged IMU
+  // costs its I2C error lines once per imu_retry_interval.
   bool ok = imu_reading_ok_.load();
   if (!ok) {
-    if (imu->probe(ec)) {
-      ok = imu->init(ec);
-    } else {
-      ec = std::make_error_code(std::errc::no_such_device);
-    }
+    ok = imu->init(ec);
   }
   if (ok) {
     ok = imu->update(ec);
@@ -1413,6 +1809,40 @@ void MibSystem::publish_motor_commands() {
     wheel_speeds = drive_controller_.wheel_speeds();
   }
   constexpr float kRpmToRadPerSecond = 2.0f * 3.14159265358979323846f / 60.0f;
+  // The board ramps its speed reference at this rate between our 20 Hz commands
+  // instead of stepping to each one; the planner already keeps inside it.
+  const float wheel_accel_limit = mib::config::drive_wheel_accel_limit_margin *
+                                  drive_controller_.max_wheel_acceleration_radps2();
+  // Inside wheel of a tight turn: the slower wheel, under a third of the other's speed.
+  const float left_radps = std::fabs(wheel_speeds.left_rpm * kRpmToRadPerSecond);
+  const float right_radps = std::fabs(wheel_speeds.right_rpm * kRpmToRadPerSecond);
+  const auto inside = [](float self, float other) {
+    return mib::config::drive_inside_wheel_torque_limit_nm > 0.0f &&
+           other >= mib::config::drive_inside_wheel_min_outer_radps &&
+           self < mib::config::drive_inside_wheel_speed_ratio * other;
+  };
+  const bool cap_left = drive && inside(left_radps, right_radps);
+  const bool cap_right = drive && inside(right_radps, left_radps);
+
+  // Coast at rest, with a roll guard (MIBconfig drive_coast_at_rest).
+  bool coast = false;
+  if (drive && mib::config::drive_coast_at_rest) {
+    float fastest_wheel = 0.0f;
+    std::array<float, 2> positions{}; // left, right
+    {
+      std::lock_guard<std::mutex> lock(motor_state_mutex_);
+      for (size_t i = 0; i < rammp::kAxisCount; i++) {
+        const rammp::AxisId id = rammp::kAxes[i].id;
+        if (id == rammp::AxisId::DRIVE_LEFT || id == rammp::AxisId::DRIVE_RIGHT) {
+          fastest_wheel = std::max(fastest_wheel, std::fabs(motor_states_[i].velocity));
+          positions[id == rammp::AxisId::DRIVE_LEFT ? 0 : 1] = motor_states_[i].position;
+        }
+      }
+    }
+    coast = update_rest_mode(drive_controller_.at_rest(), fastest_wheel, positions);
+  } else {
+    update_rest_mode(false, 0.0f, {});
+  }
 
   // Each board's last tuning echo, to stop resending a MotorTuning it has applied.
   std::array<uint8_t, rammp::kAxisCount> tuning_acks{};
@@ -1441,9 +1871,25 @@ void MibSystem::publish_motor_commands() {
       } else if (drive && id == rammp::AxisId::DRIVE_LEFT) {
         command.requested_state = rammp::RequestedState::ARMED;
         command.velocity = wheel_speeds.left_rpm * kRpmToRadPerSecond;
+        command.accel_limit = wheel_accel_limit;
+        if (cap_left) {
+          command.torque_limit = mib::config::drive_inside_wheel_torque_limit_nm;
+        }
+        if (coast) {
+          command.mode = rammp::ControlMode::COAST;
+          command.velocity = 0.0f;
+        }
       } else if (drive && id == rammp::AxisId::DRIVE_RIGHT) {
         command.requested_state = rammp::RequestedState::ARMED;
         command.velocity = wheel_speeds.right_rpm * kRpmToRadPerSecond;
+        command.accel_limit = wheel_accel_limit;
+        if (cap_right) {
+          command.torque_limit = mib::config::drive_inside_wheel_torque_limit_nm;
+        }
+        if (coast) {
+          command.mode = rammp::ControlMode::COAST;
+          command.velocity = 0.0f;
+        }
       } else if (jogging && jog.axis_id == i) {
         command.requested_state = rammp::RequestedState::ARMED;
         command.velocity = jog.direction > 0 ? mib::config::motor_jog_velocity_radps
@@ -1464,6 +1910,14 @@ void MibSystem::publish_motor_commands() {
     if (tuning_due && !axes_[i].tuning_publisher->publish(tuning)) {
       logger_.warn("Failed to publish {} motor tuning", rammp::kAxes[i].label);
     }
+  }
+  // The inside-wheel cap engaging and releasing, so the logs show how often it bites.
+  if (cap_left != inside_cap_left_ || cap_right != inside_cap_right_) {
+    inside_cap_left_ = cap_left;
+    inside_cap_right_ = cap_right;
+    logger_.info(
+        "Inside-wheel torque cap: drive_left {} drive_right {} (cmd {:.2f} / {:.2f} rad/s)",
+        cap_left ? "CAPPED" : "full", cap_right ? "CAPPED" : "full", left_radps, right_radps);
   }
 }
 
@@ -1492,11 +1946,11 @@ void MibSystem::publish_motor_states() {
         if (fault != rammp::FaultCode::NONE) {
           logger_.error("Motor {} fault {}: hottest {:.1f} C, vbus {:.1f} V, iq {:.2f} A, "
                         "drv_status 0x{:04x}",
-                        rammp::kAxes[i].label, fault_name(fault), hottest_temp(state), state.vbus, state.iq,
-                        state.drv_status);
+                        rammp::kAxes[i].label, mib::fault_name(fault), hottest_temp(state),
+                        state.vbus, state.iq, state.drv_status);
         } else if (online) {
           logger_.info("Motor {} fault {} cleared", rammp::kAxes[i].label,
-                       fault_name(motor_fault_[i]));
+                       mib::fault_name(motor_fault_[i]));
         }
         motor_fault_[i] = fault;
       }
@@ -1507,7 +1961,7 @@ void MibSystem::publish_motor_states() {
           .fault_code = state.fault_code,
           .position = state.position,
           .velocity = state.velocity,
-          .label = rammp::kAxes[i].label,
+          .label = rammp::kAxes[i].segment,
       });
     }
   }
@@ -1517,6 +1971,40 @@ void MibSystem::publish_motor_states() {
 }
 
 void MibSystem::publish_odometry() {
+  {
+    std::array<int32_t, 3> counts{};
+    std::chrono::steady_clock::time_point oldest{};
+    const auto seat = measured_seat(&counts, &oldest);
+    const auto now = std::chrono::steady_clock::now();
+    const auto joints =
+        seat ? seat_map()->urdf_joints_at({counts[0], counts[1], counts[2]}) : std::nullopt;
+    const auto joint_states = mib::seat_joint_states(joints, oldest, last_joint_states_, now,
+                                                     std::chrono::system_clock::now());
+    if (joint_states) {
+      if (joint_state_publisher_->publish(*joint_states)) {
+        last_joint_states_ = oldest;
+      } else {
+        logger_.warn("Failed to publish joint states");
+      }
+    }
+  }
+  if constexpr (mib::publish_seat_tf) {
+    std::chrono::steady_clock::time_point oldest{};
+    const auto seat = measured_seat(nullptr, &oldest);
+    const auto now = std::chrono::steady_clock::now();
+    const auto transform = mib::seat_transform(seat, oldest, last_seat_tf_, now,
+                                               std::chrono::system_clock::now());
+    if (transform) {
+      rammp::TFMessage tf{};
+      tf.transforms.push_back(*transform);
+      if (tf_publisher_->publish(tf)) {
+        last_seat_tf_ = oldest;
+      } else {
+        logger_.warn("Failed to publish measured chassis transform");
+      }
+    }
+  }
+
   rammp::MotorState left{};
   rammp::MotorState right{};
   {
@@ -1556,7 +2044,7 @@ void MibSystem::publish_odometry() {
 
   rammp::Odometry odometry{};
   odometry.header = header;
-  odometry.child_frame_id = rammp::kBaseFrame;
+  odometry.child_frame_id = mib::planar_child_frame;
   odometry.pose.pose.position = {.x = pose.x_m, .y = pose.y_m, .z = 0.0};
   odometry.pose.pose.orientation = orientation;
   odometry.twist.twist.linear.x = velocity.linear_mps;
@@ -1572,12 +2060,12 @@ void MibSystem::publish_odometry() {
   rammp::TFMessage tf{};
   tf.transforms.push_back({
       .header = header,
-      .child_frame_id = rammp::kBaseFrame,
+      .child_frame_id = mib::planar_child_frame,
       .transform = {.translation = {.x = pose.x_m, .y = pose.y_m, .z = 0.0},
                     .rotation = orientation},
   });
   if (!tf_publisher_->publish(tf)) {
-    logger_.warn("Failed to publish odom -> base_link transform");
+    logger_.warn("Failed to publish planar odometry transform");
   }
 }
 
@@ -1677,6 +2165,28 @@ void MibSystem::run_state_step() {
     if (lapsed) {
       drive_controller_.stop();
       logger_.warn("Control panel stick went quiet: stopping");
+    }
+    // One wheel can't drive the chair: it drags the other and runs into its own current
+    // limit (2026-11-01, Drive R at 30 A in reverse while Drive L sat stale). Stop both
+    // when either board is faulted or silent, and log the change once each way.
+    // The healthy board brakes under power first; once the planner is at rest the MIB
+    // leaves DRIVE_ENABLED so the joystick shows the drive dropped out. The fault stays
+    // latched on the board: clear it on purpose (control panel) before driving again.
+    const bool ready = drive_boards_ready();
+    if (!ready) {
+      drive_controller_.stop();
+      if (drive_boards_were_ready_) {
+        drive_boards_were_ready_ = false;
+        logger_.warn("A drive board is faulted or silent ({}): stopping both wheels",
+                     drive_boards_summary());
+      }
+      if (drive_controller_.at_rest()) {
+        state_.store(SystemState::IDLE);
+        drive_boards_were_ready_ = true;
+        logger_.warn("Drive disabled: a drive board is faulted or silent ({}). Clear the fault "
+                     "before enabling the drive again",
+                     drive_boards_summary());
+      }
     }
     break;
   }

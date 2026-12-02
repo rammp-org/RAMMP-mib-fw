@@ -339,10 +339,20 @@ bool Actuator::settings_intact_locked(std::error_code &ec) {
   if (ec) {
     return false;
   }
+  // The PID record and the CiA 402 software limits can each constrain the
+  // initial hold target. Check both before accepting a fresh move.
+  const int32_t software_min = client_.read_i32(object(kSoftwareLimit), 1, ec);
+  if (ec) {
+    return false;
+  }
+  const int32_t software_max = client_.read_i32(object(kSoftwareLimit), 2, ec);
+  if (ec) {
+    return false;
+  }
   return gain_to_raw(p) == c.position_p && gain_to_raw(i) == c.position_i &&
          gain_to_raw(d) == c.position_d && max_i == c.position_max_i &&
          deadband == c.position_deadband && read.min == clamp.min && read.max == clamp.max &&
-         window == c.position_window;
+         software_min == clamp.min && software_max == clamp.max && window == c.position_window;
 }
 
 bool Actuator::read_controller_settings(SettingsReadback &readback) {
@@ -475,17 +485,19 @@ bool Actuator::read_position(int32_t &counts) {
   if (!check_online()) {
     return false;
   }
+  Clock::time_point acquired;
   std::error_code ec;
   bool ok;
   {
     std::lock_guard<std::mutex> lock(mcp_mutex_);
+    acquired = Clock::now();
     ok = read_position_locked(counts, ec);
   }
   note_result(ok, ec, "read_position");
   if (ok) {
     std::lock_guard<std::mutex> lock(state_mutex_);
     current_position_ = counts;
-    position_time_ = Clock::now();
+    position_time_ = acquired;
   }
   return ok;
 }
@@ -495,10 +507,12 @@ bool Actuator::read_position_median(int32_t &median, int32_t &spread) {
     return false;
   }
   std::array<int32_t, kMedianSamples> values{};
+  Clock::time_point acquired;
   std::error_code ec;
   bool ok = true;
   {
     std::lock_guard<std::mutex> lock(mcp_mutex_);
+    acquired = Clock::now();
     for (auto &value : values) {
       // One retry per sample: a single lost SDO should not fail a median.
       if (!read_position_locked(value, ec) && !read_position_locked(value, ec)) {
@@ -516,13 +530,21 @@ bool Actuator::read_position_median(int32_t &median, int32_t &spread) {
   spread = values.back() - values.front();
   std::lock_guard<std::mutex> lock(state_mutex_);
   current_position_ = median;
-  position_time_ = Clock::now();
+  position_time_ = acquired;
   return true;
 }
 
 std::optional<int32_t> Actuator::current_position() const {
   std::lock_guard<std::mutex> lock(state_mutex_);
   return current_position_;
+}
+
+std::optional<Actuator::PositionSample>
+Actuator::fresh_position(std::chrono::milliseconds max_age) const {
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  if (!online_ || !current_position_ || Clock::now() - position_time_ > max_age)
+    return std::nullopt;
+  return PositionSample{*current_position_, position_time_};
 }
 
 std::chrono::milliseconds Actuator::position_age() const {
@@ -538,25 +560,26 @@ std::optional<int32_t> Actuator::last_target() const {
   return last_target_;
 }
 
-bool Actuator::read_status_locked(Status &status, std::error_code &ec) {
+bool Actuator::read_mirror_locked(uint16_t index, int32_t &value, std::error_code &ec) {
   // PWM and current mirrors: the value is in the low 2 bytes, signed.
-  const auto read_mirror = [&](uint16_t index, int32_t &value) {
-    std::array<uint8_t, 4> buffer{};
-    const uint8_t sub = config_.axis == Axis::M1 ? 1 : 2;
-    const size_t n = client_.sdo_upload(index, sub, std::span<uint8_t>(buffer), ec);
-    if (n < 2) {
-      if (!ec) {
-        ec = std::make_error_code(std::errc::protocol_error);
-      }
-      return false;
+  std::array<uint8_t, 4> buffer{};
+  const uint8_t sub = config_.axis == Axis::M1 ? 1 : 2;
+  const size_t n = client_.sdo_upload(index, sub, std::span<uint8_t>(buffer), ec);
+  if (n < 2 || ec) {
+    if (!ec) {
+      ec = std::make_error_code(std::errc::protocol_error);
     }
-    value = static_cast<int16_t>(buffer[0] | (buffer[1] << 8));
-    return true;
-  };
+    return false;
+  }
+  value = static_cast<int16_t>(buffer[0] | (buffer[1] << 8));
+  return true;
+}
+
+bool Actuator::read_status_locked(Status &status, std::error_code &ec) {
   int32_t pwm = 0;
   int32_t current = 0;
-  if (!read_position_locked(status.count, ec) || !read_mirror(kMotorPwms, pwm) ||
-      !read_mirror(kMotorCurrents, current) ||
+  if (!read_position_locked(status.count, ec) || !read_mirror_locked(kMotorPwms, pwm, ec) ||
+      !read_mirror_locked(kMotorCurrents, current, ec) ||
       !mcp_.read_statusword(config_.axis, status.statusword, ec)) {
     return false;
   }
@@ -571,17 +594,19 @@ bool Actuator::read_status(Status &status) {
   if (!check_online()) {
     return false;
   }
+  Clock::time_point acquired;
   std::error_code ec;
   bool ok;
   {
     std::lock_guard<std::mutex> lock(mcp_mutex_);
+    acquired = Clock::now();
     ok = read_status_locked(status, ec);
   }
   note_result(ok, ec, "read_status");
   if (ok) {
     std::lock_guard<std::mutex> lock(state_mutex_);
     current_position_ = status.count;
-    position_time_ = Clock::now();
+    position_time_ = acquired;
   }
   return ok;
 }
@@ -767,6 +792,10 @@ bool Actuator::start_move(int32_t counts, const Profile &profile) {
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
     if (result_.outcome == Outcome::MOVING) {
+      if (phase_ == Phase::VERIFY_RELEASE) {
+        logger_.warn("{}: move refused while verifying release", config_.name);
+        return false;
+      }
       target_ = target;
       move_profile_ = profile;
       result_.target = target;
@@ -1025,6 +1054,7 @@ std::optional<int32_t> Actuator::history_median() const {
 }
 
 void Actuator::finish_locked(Outcome outcome, const char *reason) {
+  const bool verify = config_.verify_release && outcome == Outcome::ARRIVED;
   uint32_t serial = 0;
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
@@ -1033,14 +1063,20 @@ void Actuator::finish_locked(Outcome outcome, const char *reason) {
     }
     serial = result_.serial;
     const auto now = Clock::now();
-    phase_ = Phase::IDLE;
-    result_.outcome = outcome;
+    if (verify && (phase_ != Phase::STREAM || !final_latched_)) {
+      return; // retargeted after the arrival calculation
+    }
+    const bool verifying = phase_ == Phase::VERIFY_RELEASE;
+    phase_ = verify ? Phase::VERIFY_RELEASE : Phase::IDLE;
+    if (!verify) {
+      result_.outcome = outcome;
+    }
     std::snprintf(result_.reason, sizeof(result_.reason), "%s", reason);
     result_.elapsed_s = static_cast<float>(seconds(now - move_t0_));
-    if (profile_done_at_) {
+    if (!verifying && profile_done_at_) {
       result_.release_s = static_cast<float>(seconds(now - *profile_done_at_));
     }
-    if (const auto median = history_median()) {
+    if (const auto median = history_median(); !verifying && median) {
       result_.final_count = *median;
     } else if (current_position_) {
       result_.final_count = *current_position_;
@@ -1051,7 +1087,18 @@ void Actuator::finish_locked(Outcome outcome, const char *reason) {
   MoveResult r;
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
+    if (verify && (result_.serial != serial || result_.outcome != Outcome::MOVING)) {
+      return; // stop() owns the terminal state
+    }
+    if (verify && released) {
+      release_check_.begin(Clock::now() + kReleaseReadbackDelay);
+      return;
+    }
     if (result_.serial == serial) { // not replaced by a new move meanwhile
+      if (!released) {
+        result_.outcome = Outcome::FAILED;
+        std::snprintf(result_.reason, sizeof(result_.reason), "disable voltage not acknowledged");
+      }
       phase_ = Phase::RELEASED;     // a later tick reads PWM and current back
       released_at_ = Clock::now();
     }
@@ -1061,7 +1108,7 @@ void Actuator::finish_locked(Outcome outcome, const char *reason) {
     logger_.error("{}: release (disable voltage) not acknowledged after {} attempts: {}",
                   config_.name, kDisableAttempts, ec.message());
   }
-  if (outcome == Outcome::ARRIVED) {
+  if (r.outcome == Outcome::ARRIVED) {
     logger_.info("{}: arrived at {} (target {}, {:+} counts) in {:.2f} s, peak {:.0f} counts/s, "
                  "released {:.2f} s after the profile ended",
                  config_.name, r.final_count, r.target, r.final_count - r.target, r.elapsed_s,
@@ -1070,6 +1117,75 @@ void Actuator::finish_locked(Outcome outcome, const char *reason) {
     logger_.error("{}: move to {} FAILED at {} ({} counts short): {}; drive released", config_.name,
                   r.target, r.final_count, r.target - r.final_count, r.reason);
   }
+}
+
+bool Actuator::verify_release_locked(uint32_t serial) {
+  // One post-disable SDO per tick leaves time for the other axes. There is
+  // no profile streaming, blocking dwell or hold command during this phase.
+  using Field = ReleaseCheck::Field;
+  using Result = ReleaseCheck::Result;
+  const auto acquired = Clock::now();
+  if (acquired < release_check_.readback_start()) {
+    return true;
+  }
+  auto verdict = release_check_.check_time(acquired);
+  const auto field = release_check_.field();
+  std::error_code ec;
+  int32_t value = 0;
+  bool ok = true;
+  if (verdict == Result::Waiting) {
+    switch (field) {
+    case Field::Disabled: {
+      uint16_t sw = 0;
+      ok = mcp_.read_statusword(config_.axis, sw, ec);
+      value = espp::Ds402Drive::state_from_statusword(sw) == DriveState::SwitchOnDisabled;
+      break;
+    }
+    case Field::Pwm:
+      ok = read_mirror_locked(kMotorPwms, value, ec);
+      break;
+    case Field::CurrentMa:
+      ok = read_mirror_locked(kMotorCurrents, value, ec);
+      value *= 10;
+      break;
+    case Field::Position:
+      ok = read_position_locked(value, ec);
+      break;
+    }
+  }
+
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (phase_ != Phase::VERIFY_RELEASE || result_.serial != serial) {
+      return true; // stop() can run while the SDO is outstanding
+    }
+    const auto now = Clock::now();
+    if (!ok) {
+      ++result_.sdo_failures;
+      verdict = release_check_.check_time(now); // retry this same field next tick
+    } else if (verdict == Result::Waiting) {
+      if (field == Field::Position) {
+        current_position_ = value;
+        position_time_ = acquired;
+      }
+      verdict = release_check_.observe(value, now, target_, config_.tolerance);
+    }
+    if (verdict == Result::Arrived) {
+      result_.outcome = Outcome::ARRIVED;
+      result_.final_count = value;
+      result_.elapsed_s = static_cast<float>(seconds(now - move_t0_));
+      result_.release_pwm = 0;
+      result_.release_current_ma = 0;
+      result_.release_readback = true;
+      phase_ = Phase::IDLE;
+      logger_.info("{}: verified release at {} (target {})", config_.name, value, target_);
+    }
+  }
+  if (verdict == Result::Failed) {
+    finish_locked(Outcome::FAILED, release_check_.failure());
+    return false;
+  }
+  return true;
 }
 
 bool Actuator::tick_locked() {
@@ -1087,6 +1203,9 @@ bool Actuator::tick_locked() {
   }
   if (phase == Phase::IDLE || drive == nullptr) {
     return true;
+  }
+  if (phase == Phase::VERIFY_RELEASE) {
+    return verify_release_locked(serial);
   }
   if (phase == Phase::RELEASED) {
     // Read the output back once it has had time to fall, so the result shows the release.
@@ -1178,6 +1297,17 @@ bool Actuator::tick_locked() {
     }
     if (!still_ours()) {
       return true;
+    }
+    // Enabling with an out-of-range hold target can pull toward the clamp edge
+    // before the motion profile starts.
+    const Range limits = installed_limits();
+    if (*start < limits.min || *start > limits.max) {
+      char reason[96];
+      std::snprintf(reason, sizeof(reason), "start count %ld outside installed limits [%ld, %ld]",
+                    static_cast<long>(*start), static_cast<long>(limits.min),
+                    static_cast<long>(limits.max));
+      finish_locked(Outcome::FAILED, reason);
+      return false;
     }
     if (!enable_locked(*start, ec)) {
       char reason[96];

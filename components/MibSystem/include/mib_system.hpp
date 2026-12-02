@@ -20,6 +20,8 @@
 #include "messages.hpp"
 #include "rtps_pubsub.hpp"
 #include "service_link.hpp"
+#include "seat_leg_map.hpp"
+#include "seat_group_profile.hpp"
 #include "task.hpp"
 
 /// @brief Top-level MIB application: owns the system state machine and RTPS endpoints.
@@ -217,7 +219,21 @@ private:
   /// \param command The requested seat axis and target position.
   /// \note Runs on an RTPS receive thread - return quickly, do not block.
   /// \return False if the command was refused.
-  bool handle_seat_control_command(const rammp::SeatCommand &command);
+  bool handle_seat_control_command(const rammp::SeatCommand &command, std::string *reason = nullptr);
+  bool seat_motion_allowed() const;
+  bool legs_idle_for_elevation();
+  std::optional<std::array<mib::SeatAxisProfile, 3>> elevation_profile(
+      const std::array<int32_t, 3> &from, const std::array<int32_t, 3> &to);
+  std::optional<mib::SeatPose> measured_seat(
+      std::array<int32_t, 3> *counts = nullptr,
+      std::chrono::steady_clock::time_point *oldest = nullptr);
+  rammp::SeatState measured_seat_state(bool *valid = nullptr, bool *ready = nullptr);
+  /// Fresh ML, MR, RC counts (seat leg order), without the seat calibration.
+  bool fresh_seat_counts(std::array<int32_t, 3> *counts);
+  /// Start the seat group move to explicit counts (panel SEAT_COUNTS). False with `reason`.
+  bool request_seat_counts(const mib::SeatLegCounts &target, std::string *reason);
+  void step_elevation();
+  void stop_elevation();
 
   /// Handle a drive enable or disable command.
   /// \param command The requested drive state and response profile.
@@ -284,6 +300,18 @@ private:
   /// \param state The received state.
   /// \note Runs on an RTPS receive thread - return quickly, do not block.
   void handle_motor_state(size_t index, const rammp::MotorState &state);
+  /// @brief Both drive boards have sent a MotorState within motor_state_timeout and
+  ///        neither is in FAULT (always true when drive_requires_both_boards is off).
+  bool drive_boards_ready() const;
+  /// @brief Advance the at-rest state (coast, or hold after the roll guard fired).
+  /// @param at_rest The planner's target and output are both zero.
+  /// @param fastest_wheel_radps The faster drive wheel's measured speed, magnitude.
+  /// @param positions Left and right drive wheel positions, rad (the roll guard's travel).
+  /// @return True while the drive wheels should coast. Motor command task only.
+  bool update_rest_mode(bool at_rest, float fastest_wheel_radps,
+                        const std::array<float, 2> &positions);
+  /// @brief "drive_left ok, drive_right OVERCURRENT": each drive board's health, for logs.
+  std::string drive_boards_summary() const;
 
   /// Handle a motor jog request from the joystick (hold-to-run, motor debug).
   /// \param jog The requested board and direction.
@@ -322,7 +350,7 @@ private:
   void publish_motor_states();
 
   /// Advance wheel odometry and publish it to ROS 2 as /base/odom and the
-  /// odom -> base_link transform on /tf (REP-105).
+  /// planar transform on /tf, plus measured chassis TF in paired chair builds.
   /// \note Runs on the odometry task.
   void publish_odometry();
 
@@ -341,10 +369,19 @@ private:
   std::chrono::steady_clock::time_point estop_hold_until_{}; ///< End of the ESTOP hold; default = no hold (boot latch). State task only.
   std::chrono::steady_clock::time_point estop_last_clear_attempt_{}; ///< Last start_clear_attempt(). State task only.
   std::atomic<rammp::DriveProfile> drive_profile_{rammp::DriveProfile::NORMAL}; ///< Active drive profile.
-  rammp::SeatState seat_state_{};                ///< Placeholder for the current seat position.
-  mutable std::mutex seat_state_mutex_;        ///< Protects seat state across RTPS and publish tasks.
+  std::mutex leg_command_mutex_;  ///< Serializes manual commands and group admission.
+  std::atomic<bool> leg_task_ready_{false};
+  std::atomic<bool> elevation_reserved_{false};
+  std::atomic<mib::Actuator::Outcome> elevation_outcome_{mib::Actuator::Outcome::NONE};
+  std::optional<mib::SeatLegCounts> elevation_request_;
+  std::array<bool, 3> elevation_started_{};
+  bool elevation_stopping_{false};
+  std::chrono::steady_clock::time_point elevation_deadline_{};
+
   rammp::XYTwist latest_joystick_{};           ///< Most recent joystick sample for diagnostics.
   mutable std::mutex joystick_mutex_;          ///< Protects the latest joystick sample.
+  std::chrono::steady_clock::time_point last_seat_tf_{}; ///< Oldest encoder stamp last sent.
+  std::chrono::steady_clock::time_point last_joint_states_{}; ///< Same, for /base/joint_states.
   mib::DiffDriveOdometry odometry_;            ///< Wheel odometry; used only on the odometry task.
   uint8_t status_sequence_{0};                 ///< Sequence number for MIB status samples.
   uint8_t motor_command_sequence_{0};          ///< Sequence number for motor command samples.
@@ -359,6 +396,18 @@ private:
   std::array<rammp::FaultCode, rammp::kAxisCount> motor_fault_{}; ///< As last logged; NONE = none.
   bool drive_state_updated_{false}; ///< A drive report arrived since the last odometry step.
   bool odometry_resync_{false};     ///< A drive wheel's angle restarted; resync odometry.
+  /// drive_boards_ready() as the state task last saw it, to log only its changes.
+  bool drive_boards_were_ready_{true};
+  /// Inside-wheel torque cap as last sent, to log only its changes (motor command task).
+  bool inside_cap_left_{false};
+  bool inside_cap_right_{false};
+  /// At rest the drive coasts; the roll guard turns that into a hold (motor command task).
+  enum class RestMode { DRIVING, COASTING, HOLDING };
+  RestMode rest_mode_{RestMode::DRIVING};
+  int rest_ticks_{0}; ///< Command periods spent at rest still braking under power.
+  std::array<float, 2> coast_start_positions_{}; ///< Wheel positions when coasting began.
+  /// Largest |iq| each board reported since the last drive status line, in A.
+  std::array<float, rammp::kAxisCount> motor_peak_iq_{};
   mutable std::mutex motor_state_mutex_;       ///< Protects motor states across RTPS and tasks.
   rammp::MotorJog latest_jog_{};               ///< Most recent jog request.
   std::chrono::steady_clock::time_point latest_jog_time_{}; ///< When it arrived.
@@ -393,7 +442,10 @@ private:
   std::unique_ptr<espp::Publisher<rammp::Odometry>> odometry_publisher_; ///< /base/odom.
   std::unique_ptr<espp::Publisher<rammp::TFMessage>> tf_publisher_;      ///< /tf.
   std::unique_ptr<espp::Subscriber<rammp::XYTwist>> joystick_subscriber_; ///< HMI joystick input.
-  std::unique_ptr<espp::Subscriber<rammp::SeatCommand>> seat_command_subscriber_; ///< Seat input.
+  std::unique_ptr<espp::Subscriber<rammp::SeatCommand>>
+      seat_command_subscriber_; ///< Seat requests, ROS 2 names.
+  std::unique_ptr<espp::Subscriber<rammp::SeatCommand>>
+      joystick_seat_command_subscriber_; ///< Seat requests, the joystick's old names.
   std::unique_ptr<espp::Subscriber<rammp::DriveCommand>>
       drive_command_subscriber_;                                             ///< Drive input.
   std::unique_ptr<espp::Subscriber<rammp::TwistSetpoint>> twist_subscriber_; ///< External input.
@@ -436,4 +488,6 @@ private:
   float battery_logged_percent_{-1.0f}; ///< Charge last logged, -1 = none; leg task only.
   std::unique_ptr<espp::Publisher<rammp::BatteryState>>
       battery_publisher_; ///< /base/battery_state.
+  std::unique_ptr<espp::Publisher<rammp::JointState>>
+      joint_state_publisher_; ///< /base/joint_states, from the measured seat legs.
 };

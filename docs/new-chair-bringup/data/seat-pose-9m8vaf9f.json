@@ -1,0 +1,199 @@
+{
+  "pose": "left-low-reference",
+  "firmware_reply": {
+    "received_utc": "2026-12-02T00:55:48.180819+00:00",
+    "round_trip_ms": 5.211714000324719,
+    "payload_utf8": "{\"product\":\"RAMMP MIB\",\"project\":\"rammp_mib\",\"version\":\"e4ede69\",\"built\":\"Dec  1 2026 19:29:07\",\"idf\":\"v6.0.1\",\"reset_reason\":\"software\",\"uptime_s\":1559,\"usb\":true,\"uart\":true,\"tcp\":true,\"partition\":\"ota_0\",\"pending_verify\":false,\"ip\":\"192.168.4.1\"}"
+  },
+  "physical": {
+    "reference": null,
+    "floor_to_reference_mm": null,
+    "pitch_nose_up_deg": 0.0,
+    "roll_left_up_deg": -1.5
+  },
+  "units": {
+    "pos": "encoder counts",
+    "pos_age_ms": "ms",
+    "g": "m/s\u00b2",
+    "gyro": "rad/s"
+  },
+  "imu_frame": "BNO055 sensor axes",
+  "max_gyro_rad_s": 0.02,
+  "samples": [
+    {
+      "status_reply": {
+        "received_utc": "2026-12-02T00:55:48.185334+00:00",
+        "round_trip_ms": 4.430407000654668,
+        "payload_utf8": "{\"state\":\"IDLE\",\"profile\":1,\"ethernet\":true,\"ip\":\"192.168.4.1\",\"rtps\":true,\"estop\":{\"latched\":false,\"clearing\":false,\"cause\":\"\",\"releases\":7},\"panel_stick\":false,\"seat_pose_valid\":false,\"seat_elevation_ready\":false,\"seat_elevation_outcome\":\"none\",\"seat\":[0.00,0.00,0.00,0.00],\"axes\":[{\"axis\":0,\"segment\":\"front_caster_left\",\"label\":\"Front caster L\",\"online\":false,\"age_ms\":-1,\"api\":0,\"fw\":\"0.0.0\",\"state\":\"DISARMED\",\"mode\":0,\"fault\":\"NONE\",\"drv_status\":0,\"cmd_age_ms\":0,\"uptime_ms\":0,\"vbus\":0.00,\"temp_max\":0.0,\"limits\":[0.000,0.000,0.000],\"tuning\":{\"ack\":0,\"req\":0,\"kp\":0.00000,\"ki\":0.00000,\"pll\":0.00},\"override\":false,\"clear_req\":0,\"clear_ack\":0,\"cmd\":{\"state\":0,\"mode\":2,\"vel\":0.000}},{\"axis\":1,\"segment\":\"front_caster_right\",\"label\":\"Front caster R\",\"online\":false,\"age_ms\":-1,\"api\":0,\"fw\":\"0.0.0\",\"state\":\"DISARMED\",\"mode\":0,\"fault\":\"NONE\",\"drv_status\":0,\"cmd_age_ms\":0,\"uptime_ms\":0,\"vbus\":0.00,\"temp_max\":0.0,\"limits\":[0.000,0.000,0.000],\"tuning\":{\"ack\":0,\"req\":0,\"kp\":0.00000,\"ki\":0.00000,\"pll\":0.00},\"override\":false,\"clear_req\":0,\"clear_ack\":0,\"cmd\":{\"state\":0,\"mode\":2,\"vel\":0.000}},{\"axis\":2,\"segment\":\"drive_left\",\"label\":\"Drive L\",\"online\":true,\"age_ms\":9,\"api\":3,\"fw\":\"0.4.12\",\"state\":\"FAULT\",\"mode\":0,\"fault\":\"DRV_FAULT\",\"drv_status\":128,\"cmd_age_ms\":40,\"uptime_ms\":10260508,\"vbus\":48.00,\"temp_max\":28.5,\"limits\":[46.800,18.850,15.708],\"tuning\":{\"ack\":0,\"req\":0,\"kp\":6.68451,\"ki\":5.72958,\"pll\":2.00},\"override\":false,\"clear_req\":0,\"clear_ack\":0,\"cmd\":{\"state\":0,\"mode\":2,\"vel\":0.000}},{\"axis\":3,\"segment\":\"drive_right\",\"label\":\"Drive R\",\"online\":true,\"age_ms\":1,\"api\":3,\"fw\":\"0.4.12\",\"state\":\"FAULT\",\"mode\":0,\"fault\":\"DRV_FAULT\",\"drv_status\":128,\"cmd_age_ms\":43,\"uptime_ms\":10260510,\"vbus\":48.00,\"temp_max\":28.8,\"limits\":[46.800,18.850,15.708],\"tuning\":{\"ack\":0,\"req\":0,\"kp\":6.68451,\"ki\":5.72958,\"pll\":2.00},\"override\":false,\"clear_req\":0,\"clear_ack\":0,\"cmd\":{\"state\":0,\"mode\":2,\"vel\":0.000}}],\"legs\":[{\"name\":\"MR\",\"node_id\":3,\"channel\":0,\"pos\":60313,\"pos_age_ms\":812,\"target\":null,\"min\":57500,\"max\":64500,\"commissioned\":true,\"ready\":true,\"online\":true,\"cal\":false,\"moving\":false,\"last_move\":{\"outcome\":\"none\",\"target\":0,\"final\":0,\"reason\":\"\"}},{\"name\":\"ML\",\"node_id\":3,\"channel\":1,\"pos\":59339,\"pos_age_ms\":560,\"target\":null,\"min\":55000,\"max\":61500,\"commissioned\":true,\"ready\":true,\"online\":true,\"cal\":false,\"moving\":false,\"last_move\":{\"outcome\":\"none\",\"target\":0,\"final\":0,\"reason\":\"\"}},{\"name\":\"LCarr\",\"node_id\":2,\"channel\":0,\"pos\":0,\"pos_age_ms\":302,\"target\":null,\"min\":0,\"max\":20000,\"commissioned\":false,\"ready\":false,\"online\":true,\"cal\":false,\"moving\":false,\"last_move\":{\"outcome\":\"none\",\"target\":0,\"final\":0,\"reason\":\"\"}},{\"name\":\"RCarr\",\"node_id\":2,\"channel\":1,\"pos\":0,\"pos_age_ms\":52,\"target\":null,\"min\":0,\"max\":20000,\"commissioned\":false,\"ready\":false,\"online\":true,\"cal\":false,\"moving\":false,\"last_move\":{\"outcome\":\"none\",\"target\":0,\"final\":0,\"reason\":\"\"}},{\"name\":\"RC\",\"node_id\":1,\"channel\":1,\"pos\":12707,\"pos_age_ms\":1071,\"target\":12717,\"min\":11875,\"max\":24500,\"commissioned\":true,\"ready\":true,\"online\":true,\"cal\":false,\"moving\":false,\"last_move\":{\"outcome\":\"arrived\",\"target\":12717,\"final\":12708,\"reason\":\"\"}}],\"imu\":{\"g\":[-0.830,9.640,-1.580],\"gyro\":[0.0000,0.0022,0.0000],\"cal\":[0,3,1,0]}}"
+      },
+      "axes": {
+        "MR": {
+          "node_id": 3,
+          "channel": 0,
+          "pos": 60313,
+          "pos_age_ms": 812
+        },
+        "ML": {
+          "node_id": 3,
+          "channel": 1,
+          "pos": 59339,
+          "pos_age_ms": 560
+        },
+        "LCarr": {
+          "node_id": 2,
+          "channel": 0,
+          "pos": 0,
+          "pos_age_ms": 302
+        },
+        "RCarr": {
+          "node_id": 2,
+          "channel": 1,
+          "pos": 0,
+          "pos_age_ms": 52
+        },
+        "RC": {
+          "node_id": 1,
+          "channel": 1,
+          "pos": 12707,
+          "pos_age_ms": 1071
+        }
+      },
+      "imu": {
+        "g": [
+          -0.83,
+          9.64,
+          -1.58
+        ],
+        "gyro": [
+          0.0,
+          0.0022,
+          0.0
+        ],
+        "cal": [
+          0,
+          3,
+          1,
+          0
+        ]
+      },
+      "imu_sample_age_ms": null
+    },
+    {
+      "status_reply": {
+        "received_utc": "2026-12-02T00:55:49.190137+00:00",
+        "round_trip_ms": 3.5892019996026647,
+        "payload_utf8": "{\"state\":\"IDLE\",\"profile\":1,\"ethernet\":true,\"ip\":\"192.168.4.1\",\"rtps\":true,\"estop\":{\"latched\":false,\"clearing\":false,\"cause\":\"\",\"releases\":7},\"panel_stick\":false,\"seat_pose_valid\":false,\"seat_elevation_ready\":false,\"seat_elevation_outcome\":\"none\",\"seat\":[0.00,0.00,0.00,0.00],\"axes\":[{\"axis\":0,\"segment\":\"front_caster_left\",\"label\":\"Front caster L\",\"online\":false,\"age_ms\":-1,\"api\":0,\"fw\":\"0.0.0\",\"state\":\"DISARMED\",\"mode\":0,\"fault\":\"NONE\",\"drv_status\":0,\"cmd_age_ms\":0,\"uptime_ms\":0,\"vbus\":0.00,\"temp_max\":0.0,\"limits\":[0.000,0.000,0.000],\"tuning\":{\"ack\":0,\"req\":0,\"kp\":0.00000,\"ki\":0.00000,\"pll\":0.00},\"override\":false,\"clear_req\":0,\"clear_ack\":0,\"cmd\":{\"state\":0,\"mode\":2,\"vel\":0.000}},{\"axis\":1,\"segment\":\"front_caster_right\",\"label\":\"Front caster R\",\"online\":false,\"age_ms\":-1,\"api\":0,\"fw\":\"0.0.0\",\"state\":\"DISARMED\",\"mode\":0,\"fault\":\"NONE\",\"drv_status\":0,\"cmd_age_ms\":0,\"uptime_ms\":0,\"vbus\":0.00,\"temp_max\":0.0,\"limits\":[0.000,0.000,0.000],\"tuning\":{\"ack\":0,\"req\":0,\"kp\":0.00000,\"ki\":0.00000,\"pll\":0.00},\"override\":false,\"clear_req\":0,\"clear_ack\":0,\"cmd\":{\"state\":0,\"mode\":2,\"vel\":0.000}},{\"axis\":2,\"segment\":\"drive_left\",\"label\":\"Drive L\",\"online\":true,\"age_ms\":13,\"api\":3,\"fw\":\"0.4.12\",\"state\":\"FAULT\",\"mode\":0,\"fault\":\"DRV_FAULT\",\"drv_status\":128,\"cmd_age_ms\":13,\"uptime_ms\":10261508,\"vbus\":48.00,\"temp_max\":28.4,\"limits\":[46.800,18.850,15.708],\"tuning\":{\"ack\":0,\"req\":0,\"kp\":6.68451,\"ki\":5.72958,\"pll\":2.00},\"override\":false,\"clear_req\":0,\"clear_ack\":0,\"cmd\":{\"state\":0,\"mode\":2,\"vel\":0.000}},{\"axis\":3,\"segment\":\"drive_right\",\"label\":\"Drive R\",\"online\":true,\"age_ms\":8,\"api\":3,\"fw\":\"0.4.12\",\"state\":\"FAULT\",\"mode\":0,\"fault\":\"DRV_FAULT\",\"drv_status\":128,\"cmd_age_ms\":17,\"uptime_ms\":10261510,\"vbus\":48.00,\"temp_max\":28.8,\"limits\":[46.800,18.850,15.708],\"tuning\":{\"ack\":0,\"req\":0,\"kp\":6.68451,\"ki\":5.72958,\"pll\":2.00},\"override\":false,\"clear_req\":0,\"clear_ack\":0,\"cmd\":{\"state\":0,\"mode\":2,\"vel\":0.000}}],\"legs\":[{\"name\":\"MR\",\"node_id\":3,\"channel\":0,\"pos\":60307,\"pos_age_ms\":547,\"target\":null,\"min\":57500,\"max\":64500,\"commissioned\":true,\"ready\":true,\"online\":true,\"cal\":false,\"moving\":false,\"last_move\":{\"outcome\":\"none\",\"target\":0,\"final\":0,\"reason\":\"\"}},{\"name\":\"ML\",\"node_id\":3,\"channel\":1,\"pos\":59324,\"pos_age_ms\":295,\"target\":null,\"min\":55000,\"max\":61500,\"commissioned\":true,\"ready\":true,\"online\":true,\"cal\":false,\"moving\":false,\"last_move\":{\"outcome\":\"none\",\"target\":0,\"final\":0,\"reason\":\"\"}},{\"name\":\"LCarr\",\"node_id\":2,\"channel\":0,\"pos\":0,\"pos_age_ms\":36,\"target\":null,\"min\":0,\"max\":20000,\"commissioned\":false,\"ready\":false,\"online\":true,\"cal\":false,\"moving\":false,\"last_move\":{\"outcome\":\"none\",\"target\":0,\"final\":0,\"reason\":\"\"}},{\"name\":\"RCarr\",\"node_id\":2,\"channel\":1,\"pos\":0,\"pos_age_ms\":1056,\"target\":null,\"min\":0,\"max\":20000,\"commissioned\":false,\"ready\":false,\"online\":true,\"cal\":false,\"moving\":false,\"last_move\":{\"outcome\":\"none\",\"target\":0,\"final\":0,\"reason\":\"\"}},{\"name\":\"RC\",\"node_id\":1,\"channel\":1,\"pos\":12707,\"pos_age_ms\":807,\"target\":12717,\"min\":11875,\"max\":24500,\"commissioned\":true,\"ready\":true,\"online\":true,\"cal\":false,\"moving\":false,\"last_move\":{\"outcome\":\"arrived\",\"target\":12717,\"final\":12708,\"reason\":\"\"}}],\"imu\":{\"g\":[-0.830,9.640,-1.580],\"gyro\":[0.0000,0.0000,0.0000],\"cal\":[0,3,1,0]}}"
+      },
+      "axes": {
+        "MR": {
+          "node_id": 3,
+          "channel": 0,
+          "pos": 60307,
+          "pos_age_ms": 547
+        },
+        "ML": {
+          "node_id": 3,
+          "channel": 1,
+          "pos": 59324,
+          "pos_age_ms": 295
+        },
+        "LCarr": {
+          "node_id": 2,
+          "channel": 0,
+          "pos": 0,
+          "pos_age_ms": 36
+        },
+        "RCarr": {
+          "node_id": 2,
+          "channel": 1,
+          "pos": 0,
+          "pos_age_ms": 1056
+        },
+        "RC": {
+          "node_id": 1,
+          "channel": 1,
+          "pos": 12707,
+          "pos_age_ms": 807
+        }
+      },
+      "imu": {
+        "g": [
+          -0.83,
+          9.64,
+          -1.58
+        ],
+        "gyro": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "cal": [
+          0,
+          3,
+          1,
+          0
+        ]
+      },
+      "imu_sample_age_ms": null
+    },
+    {
+      "status_reply": {
+        "received_utc": "2026-12-02T00:55:50.195199+00:00",
+        "round_trip_ms": 3.7744270002804114,
+        "payload_utf8": "{\"state\":\"IDLE\",\"profile\":1,\"ethernet\":true,\"ip\":\"192.168.4.1\",\"rtps\":true,\"estop\":{\"latched\":false,\"clearing\":false,\"cause\":\"\",\"releases\":7},\"panel_stick\":false,\"seat_pose_valid\":false,\"seat_elevation_ready\":false,\"seat_elevation_outcome\":\"none\",\"seat\":[0.00,0.00,0.00,0.00],\"axes\":[{\"axis\":0,\"segment\":\"front_caster_left\",\"label\":\"Front caster L\",\"online\":false,\"age_ms\":-1,\"api\":0,\"fw\":\"0.0.0\",\"state\":\"DISARMED\",\"mode\":0,\"fault\":\"NONE\",\"drv_status\":0,\"cmd_age_ms\":0,\"uptime_ms\":0,\"vbus\":0.00,\"temp_max\":0.0,\"limits\":[0.000,0.000,0.000],\"tuning\":{\"ack\":0,\"req\":0,\"kp\":0.00000,\"ki\":0.00000,\"pll\":0.00},\"override\":false,\"clear_req\":0,\"clear_ack\":0,\"cmd\":{\"state\":0,\"mode\":2,\"vel\":0.000}},{\"axis\":1,\"segment\":\"front_caster_right\",\"label\":\"Front caster R\",\"online\":false,\"age_ms\":-1,\"api\":0,\"fw\":\"0.0.0\",\"state\":\"DISARMED\",\"mode\":0,\"fault\":\"NONE\",\"drv_status\":0,\"cmd_age_ms\":0,\"uptime_ms\":0,\"vbus\":0.00,\"temp_max\":0.0,\"limits\":[0.000,0.000,0.000],\"tuning\":{\"ack\":0,\"req\":0,\"kp\":0.00000,\"ki\":0.00000,\"pll\":0.00},\"override\":false,\"clear_req\":0,\"clear_ack\":0,\"cmd\":{\"state\":0,\"mode\":2,\"vel\":0.000}},{\"axis\":2,\"segment\":\"drive_left\",\"label\":\"Drive L\",\"online\":true,\"age_ms\":20,\"api\":3,\"fw\":\"0.4.12\",\"state\":\"FAULT\",\"mode\":0,\"fault\":\"DRV_FAULT\",\"drv_status\":128,\"cmd_age_ms\":39,\"uptime_ms\":10262508,\"vbus\":48.00,\"temp_max\":28.4,\"limits\":[46.800,18.850,15.708],\"tuning\":{\"ack\":0,\"req\":0,\"kp\":6.68451,\"ki\":5.72958,\"pll\":2.00},\"override\":false,\"clear_req\":0,\"clear_ack\":0,\"cmd\":{\"state\":0,\"mode\":2,\"vel\":0.000}},{\"axis\":3,\"segment\":\"drive_right\",\"label\":\"Drive R\",\"online\":true,\"age_ms\":13,\"api\":3,\"fw\":\"0.4.12\",\"state\":\"FAULT\",\"mode\":0,\"fault\":\"DRV_FAULT\",\"drv_status\":128,\"cmd_age_ms\":42,\"uptime_ms\":10262510,\"vbus\":48.00,\"temp_max\":28.8,\"limits\":[46.800,18.850,15.708],\"tuning\":{\"ack\":0,\"req\":0,\"kp\":6.68451,\"ki\":5.72958,\"pll\":2.00},\"override\":false,\"clear_req\":0,\"clear_ack\":0,\"cmd\":{\"state\":0,\"mode\":2,\"vel\":0.000}}],\"legs\":[{\"name\":\"MR\",\"node_id\":3,\"channel\":0,\"pos\":60313,\"pos_age_ms\":280,\"target\":null,\"min\":57500,\"max\":64500,\"commissioned\":true,\"ready\":true,\"online\":true,\"cal\":false,\"moving\":false,\"last_move\":{\"outcome\":\"none\",\"target\":0,\"final\":0,\"reason\":\"\"}},{\"name\":\"ML\",\"node_id\":3,\"channel\":1,\"pos\":59342,\"pos_age_ms\":21,\"target\":null,\"min\":55000,\"max\":61500,\"commissioned\":true,\"ready\":true,\"online\":true,\"cal\":false,\"moving\":false,\"last_move\":{\"outcome\":\"none\",\"target\":0,\"final\":0,\"reason\":\"\"}},{\"name\":\"LCarr\",\"node_id\":2,\"channel\":0,\"pos\":0,\"pos_age_ms\":1041,\"target\":null,\"min\":0,\"max\":20000,\"commissioned\":false,\"ready\":false,\"online\":true,\"cal\":false,\"moving\":false,\"last_move\":{\"outcome\":\"none\",\"target\":0,\"final\":0,\"reason\":\"\"}},{\"name\":\"RCarr\",\"node_id\":2,\"channel\":1,\"pos\":0,\"pos_age_ms\":781,\"target\":null,\"min\":0,\"max\":20000,\"commissioned\":false,\"ready\":false,\"online\":true,\"cal\":false,\"moving\":false,\"last_move\":{\"outcome\":\"none\",\"target\":0,\"final\":0,\"reason\":\"\"}},{\"name\":\"RC\",\"node_id\":1,\"channel\":1,\"pos\":12707,\"pos_age_ms\":532,\"target\":12717,\"min\":11875,\"max\":24500,\"commissioned\":true,\"ready\":true,\"online\":true,\"cal\":false,\"moving\":false,\"last_move\":{\"outcome\":\"arrived\",\"target\":12717,\"final\":12708,\"reason\":\"\"}}],\"imu\":{\"g\":[-0.830,9.640,-1.580],\"gyro\":[0.0000,0.0000,0.0000],\"cal\":[0,3,1,0]}}"
+      },
+      "axes": {
+        "MR": {
+          "node_id": 3,
+          "channel": 0,
+          "pos": 60313,
+          "pos_age_ms": 280
+        },
+        "ML": {
+          "node_id": 3,
+          "channel": 1,
+          "pos": 59342,
+          "pos_age_ms": 21
+        },
+        "LCarr": {
+          "node_id": 2,
+          "channel": 0,
+          "pos": 0,
+          "pos_age_ms": 1041
+        },
+        "RCarr": {
+          "node_id": 2,
+          "channel": 1,
+          "pos": 0,
+          "pos_age_ms": 781
+        },
+        "RC": {
+          "node_id": 1,
+          "channel": 1,
+          "pos": 12707,
+          "pos_age_ms": 532
+        }
+      },
+      "imu": {
+        "g": [
+          -0.83,
+          9.64,
+          -1.58
+        ],
+        "gyro": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "cal": [
+          0,
+          3,
+          1,
+          0
+        ]
+      },
+      "imu_sample_age_ms": null
+    }
+  ],
+  "host": "192.168.4.1"
+}

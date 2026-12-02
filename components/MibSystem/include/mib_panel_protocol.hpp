@@ -26,7 +26,12 @@
 ///   0x06 STICK          [x f32][y f32]            drive input in place of the HMI's stick,
 ///        same meaning as XYTwist x / y, until 300 ms after the last. In AUTONOMOUS a
 ///        touch ends autonomy, as the HMI's stick does. No reply unless refused.
-///   0x07 SEAT           [axis u8][target f32]     rammp::SeatCommand. Reply OK / ERROR.
+///   0x07 SEAT           [axis u8][target f32]     rammp::SeatCommand. Axis 2
+///        is absolute level elevation in mm (f32 little-endian). OK admits a request to the
+///        leg task; ERROR carries the refusal reason. STATUS seat[0..3] is pitch/roll (deg),
+///        elevation/translation (mm); use only with seat_pose_valid. seat_elevation_ready
+///        gates command admission. seat_elevation_outcome is none/moving/arrived/stopped.
+///        Each legs[] row includes node_id and channel (0=M1).
 ///   0x08 ESTOP          [action u8]               1 = engage, 2 = start a clear attempt.
 ///   0x09 STATUS                                    Reply STATUS_REPLY, UTF-8 JSON.
 ///   0x0A LEG_MOVE       [leg u8][relative u8][counts i32]  Move one leg actuator
@@ -50,9 +55,23 @@
 ///   0x0D LEG_CALIBRATE  [leg u8][on u8]           1 = lift one leg's range clamp on the
 ///        controller so jogs can reach its mechanical ends, 0 = restore it. Off at every
 ///        boot. STATUS reports it as the leg's `cal`. In IDLE only. Reply OK [leg] / ERROR.
+///   0x0E SDO_READ       [node u8][index u16][sub u8][bytes u8]  Read one object from any
+///        CANopen node (bytes 1, 2 or 4, sign-extended). Reads only: for bringing up a chair
+///        whose controllers are not known yet. Any state but a firmware update. Reply
+///        SDO_VALUE / ERROR [reason].
+///   0x0F SCAN           [first u8][last u8]       Ask node ids first..last for 0x1000
+///        (~60 ms per silent id: scan in chunks). Reply SCAN_REPLY.
+///   0x10 SEAT_COUNTS    [ML i32][MR i32][RC i32]  Move ML, MR and RC together to absolute
+///        encoder counts: the seat elevation group move (one trapezoid scaled to each leg's
+///        distance, so all three start and arrive together), without the seat calibration.
+///        For a surveyed table of level poses. Carriages must be uncommissioned. STATUS
+///        seat_elevation_outcome reports moving/arrived/stopped. IDLE with the e-stop clear
+///        only. Reply OK / ERROR [reason].
 ///
 /// MIB -> host
 ///   0x81 OK           [request type u8][value u8]
+///   0x8D SCAN_REPLY   [count u8] then count x [node u8][device type u32]
+///   0x8E SDO_VALUE    [node u8][index u16][sub u8][value i32]
 ///   0x89 STATUS_REPLY UTF-8 JSON (see MibSystem::status_json)
 ///   0x8F ERROR        [request type u8][UTF-8 reason]
 namespace mib::panel {
@@ -72,8 +91,13 @@ inline constexpr uint8_t kLegMove = 0x0A;
 inline constexpr uint8_t kLegRange = 0x0B;
 inline constexpr uint8_t kLegJog = 0x0C;
 inline constexpr uint8_t kLegCalibrate = 0x0D;
+inline constexpr uint8_t kSdoRead = 0x0E;
+inline constexpr uint8_t kScan = 0x0F;
+inline constexpr uint8_t kSeatCounts = 0x10;
 
 inline constexpr uint8_t kOk = 0x81;
+inline constexpr uint8_t kScanReply = 0x8D;
+inline constexpr uint8_t kSdoValue = 0x8E;
 inline constexpr uint8_t kStatusReply = 0x89;
 inline constexpr uint8_t kError = 0x8F;
 

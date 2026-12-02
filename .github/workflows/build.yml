@@ -46,6 +46,14 @@ jobs:
         path: "components/SeatKinematics/example"
         target: ${{ env.IDF_TARGET }}
 
+    - name: Seat elevation checks
+      run: |
+        bash components/SeatKinematics/test/host/run.sh
+        bash components/SeatControl/test/host/run.sh
+        bash components/MibSystem/test/host/run.sh
+        python3 -m unittest discover -s tools/mib_panel/bench -p test_newchair.py
+        node --test tools/mib_panel/seat_elevation.test.cjs
+
     - name: Determine Size Delta
       uses: esp-cpp/esp-idf-size-delta@v1
       with:

@@ -2,9 +2,10 @@
 #include <cstdio>
 #include <cstdlib>
 
-#include "MIBconfig.hpp"
+#include "seat_model.hpp"
 #include "check_reporter.hpp"
 #include "seat_leg_map.hpp"
+#include "seat_group_profile.hpp"
 
 namespace {
 
@@ -112,6 +113,35 @@ int main() {
           "an elevation past a leg's calibrated end is refused, though the URDF limits allow it");
   }
 
+  {
+    // URDF joints: arm angles in radians; each main rod is 0 at arm 0 and shorter as the arm
+    // drops the wheel (arm angle down): the arm pin, behind and above the pivot, swings toward
+    // the plate pin.
+    const auto mid = map->counts_for(level(120.0f));
+    const auto mid_joints = mid ? map->joints_at(*mid, 0.0f) : std::nullopt;
+    const auto urdf = mid ? map->urdf_joints_at(*mid) : std::nullopt;
+    check(mid_joints && urdf &&
+              near(static_cast<float>(urdf->main_left_arm_rad),
+                   mid_joints->main_left_arm_deg * 3.14159265f / 180.0f, 1e-5f) &&
+              near(static_cast<float>(urdf->rear_caster_arm_rad),
+                   mid_joints->rear_caster_arm_deg * 3.14159265f / 180.0f, 1e-5f),
+          "URDF joints: arm angles are joints_at()'s, in radians");
+
+    const auto low = map->counts_for(level(20.0f));
+    const auto high = map->counts_for(level(220.0f));
+    const auto urdf_low = low ? map->urdf_joints_at(*low) : std::nullopt;
+    const auto urdf_high = high ? map->urdf_joints_at(*high) : std::nullopt;
+    check(urdf_low && urdf_high && urdf_high->main_left_rod_m < urdf_low->main_left_rod_m &&
+              urdf_high->main_left_rod_m == urdf_high->main_right_rod_m &&
+              urdf_low->main_left_rod_m > -0.1 && urdf_high->main_left_rod_m < 0.1,
+          "URDF joints: the main rods retract as the seat rises, inside the URDF's +-0.1 m");
+    if (urdf_low && urdf_high) {
+      std::printf("  main rod at 20 mm: %.4f m (arm %.3f rad); at 220 mm: %.4f m (arm %.3f rad)\n",
+                  urdf_low->main_left_rod_m, urdf_low->main_left_arm_rad,
+                  urdf_high->main_left_rod_m, urdf_high->main_left_arm_rad);
+    }
+  }
+
   check(!map->counts_for(level(1000.0f)), "elevation 1000 mm is refused");
   check(!SeatLegMap::create(geometry, urdf_ends, {5000, 5000}, range, range),
         "an empty range is refused");
@@ -123,7 +153,80 @@ int main() {
   }
   check(SeatLegMap::create(geometry, mib::config::seat_leg_calibration, range, range, range)
             .has_value(),
-        "MIBconfig.hpp's seat_leg_calibration builds a map");
+        "the configured angle pairs build a map with valid count endpoints");
+
+  {
+    // Snorlax's 8 level rows (docs/new-chair-bringup/data/snorlax-level-height-table-2026-12-02):
+    // counts as surveyed, base_link height = arm base - 355.6 mm. The configured calibration
+    // must reproduce them: the firmware's height commands go to these poses.
+    struct Row {
+      SeatLegCounts counts;
+      float elevation_mm;
+    };
+    constexpr Row rows[] = {
+        {{56118, 62867, 17669}, 190.5f}, {{56599, 62502, 17263}, 177.8f},
+        {{57180, 61895, 16128}, 165.1f}, {{57590, 61438, 15339}, 155.6f},
+        {{58249, 60751, 14226}, 137.2f}, {{58667, 60192, 13456}, 127.0f},
+        {{59228, 59636, 12665}, 111.1f}, {{59665, 59257, 12240}, 101.6f},
+    };
+    const auto &ends = mib::config::seat_count_ends;
+    const auto snorlax =
+        SeatLegMap::create(geometry, mib::config::seat_leg_calibration, {ends[0].min, ends[0].max},
+                           {ends[1].min, ends[1].max}, {ends[2].min, ends[2].max});
+    check(snorlax.has_value(), "the configured seat calibration builds a map");
+    bool counts_ok = true, pose_ok = true;
+    for (const auto &row : rows) {
+      const auto counts = snorlax ? snorlax->counts_for(level(row.elevation_mm)) : std::nullopt;
+      // The surveyed rows' scatter about the fit (levelled by IMU to ~0.3 deg).
+      if (!counts || std::abs(counts->main_left - row.counts.main_left) > 75 ||
+          std::abs(counts->main_right - row.counts.main_right) > 120 ||
+          std::abs(counts->rear_caster - row.counts.rear_caster) > 350) {
+        counts_ok = false;
+      }
+      // Reported height uses all three wheels, so RC's scatter (row 2: +324 counts) shows here.
+      const auto pose = snorlax ? snorlax->pose_at(row.counts, 0.0f) : std::nullopt;
+      if (!pose || !near(pose->elevation_mm, row.elevation_mm, 4.0f) ||
+          !near(pose->pitch_deg, 0.0f, 0.6f) || !near(pose->roll_deg, 0.0f, 0.6f)) {
+        pose_ok = false;
+      }
+      std::printf("  %.1f mm: counts %d/%d/%d (surveyed %d/%d/%d); surveyed counts read "
+                  "%.1f mm pitch %.2f roll %.2f\n",
+                  row.elevation_mm, counts ? counts->main_left : 0, counts ? counts->main_right : 0,
+                  counts ? counts->rear_caster : 0, row.counts.main_left, row.counts.main_right,
+                  row.counts.rear_caster, pose ? pose->elevation_mm : 0.0f,
+                  pose ? pose->pitch_deg : 0.0f, pose ? pose->roll_deg : 0.0f);
+    }
+    check(counts_ok, "each surveyed height maps to its row's counts (75/120/350)");
+    check(pose_ok,
+          "each row's counts read back its height within 4 mm (RC scatter), level within 0.6 deg");
+    check(snorlax && !snorlax->counts_for(level(300.0f)),
+          "a height past the legs' travel is refused");
+  }
+
+  check(!map->pose_at({range.min - 1, range.min, range.max}, 0),
+        "out-of-calibration encoder count cannot produce measured height");
+  check(!map->counts_for(level(std::numeric_limits<float>::infinity())),
+        "non-finite elevation cannot produce a group target");
+
+  std::array<mib::SeatAxisTravel, 3> axes{{
+      {0, 100, -200, 200, 2, 20, 400},
+      {0, -50, -200, 200, 2, 100, 50},
+      {2, 3, -200, 200, 2, 10, 10},
+  }};
+  const auto plan = mib::seat_group_profile(axes);
+  check(plan && (*plan)[0].velocity == 20 && (*plan)[1].velocity == 10 &&
+            (*plan)[0].acceleration == 100 && (*plan)[1].acceleration == 50,
+        "common normalized profile honors independent speed and acceleration limits");
+  check(plan && (*plan)[2].velocity == 0, "axis already within tolerance stays disabled");
+  axes[0].to = 201;
+  check(!mib::seat_group_profile(axes), "any target outside its live clamp refuses the group");
+  axes[0].to = axes[0].from;
+  axes[1].to = axes[1].from;
+  const auto hold = mib::seat_group_profile(axes);
+  check(hold && (*hold)[0].velocity == 0 && (*hold)[1].velocity == 0 && (*hold)[2].velocity == 0,
+        "all axes at target complete without enabling");
+  axes[2].max_acceleration = 0;
+  check(!mib::seat_group_profile(axes), "incomplete profile refuses the entire group");
 
   std::printf("%d failure(s)\n", check.failures());
   return check.failures() == 0 ? 0 : 1;

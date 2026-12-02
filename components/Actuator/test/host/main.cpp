@@ -8,6 +8,7 @@
 #include <cstdio>
 
 #include "motion_profile.hpp"
+#include "release_check.hpp"
 
 using mib::MotionProfile;
 
@@ -194,6 +195,52 @@ void setpoint_follows_a_retarget() {
   CHECK(near(b.setpoint(0.0, kLead), before));
 }
 
+void verify_snorlax_release() {
+  using Check = mib::ReleaseCheck;
+  using R = Check::Result;
+  using namespace std::chrono_literals;
+  const Check::Clock::time_point start{};
+  Check check;
+  const auto reset = [&] { check.begin(start); };
+  const auto round = [&](int t_ms, int disabled, int pwm, int current_ma, int pos) {
+    R r = R::Waiting;
+    for (auto value : {disabled, pwm, current_ma, pos}) {
+      r = check.observe(value, start + std::chrono::milliseconds(t_ms), 12717, 25);
+      if (r != R::Waiting) break;
+      t_ms += 10;
+    }
+    return r;
+  };
+  std::printf("RC release: bounded current, 500 ms released tail, target and drift, freshness\n");
+  reset();
+  for (int t = 10; t < 510; t += 50)
+    CHECK(round(t, 1, 0, 250, 12707) == R::Waiting); // steady sensor offset inside the bound
+  CHECK(round(510, 1, 0, 250, 12708) == R::Arrived);
+  reset();
+  CHECK(round(10, 0, 0, 0, 12708) == R::Failed);
+  reset();
+  CHECK(round(10, 1, -1, 0, 12708) == R::Failed);
+  reset();
+  CHECK(round(10, 1, 0, -310, 12708) == R::Failed);
+  reset();
+  for (int t = 10; t < 510; t += 50) // snorlax: offset flickering through zero, 2026-12-02
+    CHECK(round(t, 1, 0, t % 100 == 10 ? 0 : 160, 12708) == R::Waiting);
+  CHECK(round(510, 1, 0, 0, 12708) == R::Arrived);
+  reset();
+  CHECK(round(10, 1, 0, 0, 12708) == R::Waiting);
+  CHECK(round(60, 1, 3, 0, 12708) == R::Failed); // output returns after release
+  reset();
+  CHECK(round(10, 1, 0, 0, 12702) == R::Waiting);
+  CHECK(round(60, 1, 0, 0, 12708) == R::Failed); // within target tolerance, excessive drift
+  reset();
+  CHECK(round(10, 1, 0, 0, 12691) == R::Failed); // stable but outside target tolerance
+  reset();
+  CHECK(round(10, 1, 0, 0, 12708) == R::Waiting);
+  CHECK(check.check_time(start + 191ms) == R::Failed); // cannot skip the released tail
+  reset();
+  CHECK(check.check_time(start + 3000ms) == R::Failed);
+}
+
 } // namespace
 
 int main() {
@@ -203,10 +250,11 @@ int main() {
   lead_never_past_target();
   retargets();
   setpoint_follows_a_retarget();
+  verify_snorlax_release();
   if (failures != 0) {
     std::printf("%d check(s) FAILED\n", failures);
     return 1;
   }
-  std::printf("all motion profile checks passed\n");
+  std::printf("all actuator host checks passed\n");
   return 0;
 }
