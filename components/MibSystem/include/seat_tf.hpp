@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <iterator>
@@ -71,10 +72,9 @@ inline std::optional<rammp::JointState> seat_joint_states(
   const double measured[] = {joints->main_left_arm_rad, joints->main_right_arm_rad,
                              joints->rear_caster_arm_rad, joints->main_left_rod_m,
                              joints->main_right_rod_m};
-  for (double value : measured) {
-    if (!std::isfinite(value)) {
-      return std::nullopt;
-    }
+  if (!std::all_of(std::begin(measured), std::end(measured),
+                   [](double value) { return std::isfinite(value); })) {
+    return std::nullopt;
   }
   rammp::JointState message{};
   message.header.stamp = encoder_stamp(oldest, now, wall_now);
