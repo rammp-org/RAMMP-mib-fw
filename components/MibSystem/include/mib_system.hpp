@@ -442,7 +442,10 @@ private:
   std::unique_ptr<espp::Publisher<rammp::Odometry>> odometry_publisher_; ///< /base/odom.
   std::unique_ptr<espp::Publisher<rammp::TFMessage>> tf_publisher_;      ///< /tf.
   std::unique_ptr<espp::Subscriber<rammp::XYTwist>> joystick_subscriber_; ///< HMI joystick input.
-  std::unique_ptr<espp::Subscriber<rammp::SeatCommand>> seat_command_subscriber_; ///< Seat input.
+  std::unique_ptr<espp::Subscriber<rammp::SeatCommand>>
+      seat_command_subscriber_; ///< Seat requests, ROS 2 names.
+  std::unique_ptr<espp::Subscriber<rammp::SeatCommand>>
+      joystick_seat_command_subscriber_; ///< Seat requests, the joystick's old names.
   std::unique_ptr<espp::Subscriber<rammp::DriveCommand>>
       drive_command_subscriber_;                                             ///< Drive input.
   std::unique_ptr<espp::Subscriber<rammp::TwistSetpoint>> twist_subscriber_; ///< External input.

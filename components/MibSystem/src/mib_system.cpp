@@ -36,10 +36,10 @@ constexpr size_t kReliableWriters = 8;
 /// Reliable readers: the ArbitrationServer's three service requests. In the stateful and
 /// per-participant limits and the reader callbacks, not the stateless one.
 constexpr size_t kReliableReaders = 3;
-/// Fixed readers: the joystick's XYTwist, SeatCommand, DriveCommand and MotorJog,
-/// the external controller's TwistSetpoint, estop-core's EStop, SPDP and push assist board's
-/// HandleForce.
-constexpr size_t kFixedReaders = 8;
+/// Fixed readers: the joystick's XYTwist, SeatCommand (old raw-DDS name), DriveCommand and
+/// MotorJog, SeatCommand under its ROS 2 name, the external controller's TwistSetpoint,
+/// estop-core's EStop, SPDP and push assist board's HandleForce.
+constexpr size_t kFixedReaders = 9;
 /// SEDP's publication and subscription endpoints: in the per-participant limits only.
 constexpr size_t kSedpEndpoints = 2;
 constexpr size_t kWriters = 2 * rammp::kAxisCount + kFixedWriters;
@@ -240,17 +240,23 @@ bool MibSystem::initialize_pubsub() {
     return false;
   }
 
-  seat_command_subscriber_ = std::make_unique<espp::Subscriber<rammp::SeatCommand>>(
-      mib_.rtps_participant(), espp::Subscriber<rammp::SeatCommand>::Config{
-                                   .topic = rammp::kJoystickSeatCommand.name,
-                                   .type_name = rammp::kJoystickSeatCommand.type,
-                                   .reliability = Reliability::BEST_EFFORT,
-                                   .on_message = [this](const rammp::SeatCommand &command) {
-                                     handle_seat_control_command(command);
-                                   }});
-
-  if (!seat_command_subscriber_->is_valid()) {
-    logger_.error("Failed to create MIB RTPS seat command subscriber");
+  // Seat requests: under the ROS 2 names (rt/rammp/seat_command), which the Jetson and a
+  // moved joystick send, and under the joystick's old raw-DDS names until pace-hmi-fw moves.
+  // Same struct, same handler. Best-effort, so a default (reliable) ROS 2 publisher matches.
+  auto seat_subscriber = [this](const rammp::Topic<rammp::SeatCommand> &topic) {
+    return std::make_unique<espp::Subscriber<rammp::SeatCommand>>(
+        mib_.rtps_participant(), espp::Subscriber<rammp::SeatCommand>::Config{
+                                     .topic = topic.name,
+                                     .type_name = topic.type,
+                                     .reliability = Reliability::BEST_EFFORT,
+                                     .on_message = [this](const rammp::SeatCommand &command) {
+                                       handle_seat_control_command(command);
+                                     }});
+  };
+  seat_command_subscriber_ = seat_subscriber(rammp::kSeatCommand);
+  joystick_seat_command_subscriber_ = seat_subscriber(rammp::kJoystickSeatCommand);
+  if (!seat_command_subscriber_->is_valid() || !joystick_seat_command_subscriber_->is_valid()) {
+    logger_.error("Failed to create MIB RTPS seat command subscribers");
     return false;
   }
 
