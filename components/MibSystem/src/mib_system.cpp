@@ -797,8 +797,9 @@ bool MibSystem::handle_seat_control_command(const rammp::SeatCommand &command,
       return refuse("unknown seat axis");
     }
   }
-  if (command.target < 0 || command.target > 250)
-    return refuse("elevation outside 0..250 mm");
+  if (command.target < mib::config::seat_min_elevation_mm ||
+      command.target > mib::config::seat_max_elevation_mm)
+    return refuse("elevation outside the surveyed range");
   std::unique_lock lock(leg_command_mutex_, std::try_to_lock);
   if (!lock || elevation_reserved_ || !legs_idle_for_elevation())
     return refuse("legs unavailable or busy");

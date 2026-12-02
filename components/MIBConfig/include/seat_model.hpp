@@ -90,19 +90,33 @@ inline constexpr SeatGeometry seat_geometry{
     .right_carriage_transmission = Transmission::linear(1.0f, 1.0f),
 };
 
-// Fill from paired encoder-count and swing-arm-angle measurements on THIS chair.
-// Equal endpoints deliberately make the factory map invalid. The carriages must
-// also be verified to be fixed at URDF zero for this three-leg model.
+// Snorlax seat calibration, fitted to the 8-row level-height survey of 2026-12-02
+// (docs/new-chair-bringup/data/snorlax-level-height-table-2026-12-02.json, fit by
+// tools/mib_panel/bench/fit_seat_calibration.py). For each level row the geometry above gives
+// each leg's arm angle at the measured base_link height (arm base - 355.6 mm); counts fit a
+// line in arm angle per leg (~4.4-4.7 deg per 1000 counts on all three pivot encoders). Over the
+// rows: ML residual <= 55 counts, MR <= 98, RC <= 324 (the IMU levelling noise, ~0.3 deg);
+// height from ML within 1.5 mm. Tilted poses are extrapolated, not measured.
+// Ends are the legs' installed ranges (NVS), so the arms' travel is the installed travel.
 struct SeatCountEnds { std::int32_t min{}, max{}; };
-inline constexpr std::array<SeatCountEnds, 3> seat_count_ends{}; // ML, MR, RC
-// Eileen's PR 96 measured arm angles at the lower and upper encoder counts.
-// Verify the paired counts and mechanical installation before enabling the map.
+inline constexpr std::array<SeatCountEnds, 3> seat_count_ends{{
+    {55000, 61500}, // ML
+    {57500, 64500}, // MR
+    {11875, 24500}, // RC
+}};
 inline constexpr SeatLegCalibration seat_leg_calibration{
-    .main_left = {-35.6f, 0.5f},
-    .main_right = {0.5f, -35.6f},
-    .rear_caster = {-18.1f, 23.9f},
+    .main_left = {-24.85f, 5.62f},
+    .main_right = {4.67f, -26.47f},
+    .rear_caster = {5.18f, 60.92f},
     .main_leg_encoder_on_actuator = false,
 };
-inline constexpr bool seat_carriages_fixed_at_zero = false;
+// The carriages (node 2) are never commissioned and were wherever they sit during the survey.
+// A carriage offset does not change a level pose's heights, so the fit absorbs it; it only
+// skews tilted poses, which are approximate anyway.
+inline constexpr bool seat_carriages_fixed_at_zero = true;
+
+/// @brief Elevation commands are limited to the surveyed span (base_link above the floor).
+inline constexpr float seat_min_elevation_mm = 101.6f;
+inline constexpr float seat_max_elevation_mm = 190.5f;
 
 } // namespace mib::config

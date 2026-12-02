@@ -552,7 +552,7 @@ $('seatHeightMove').onclick = async () => {
   const input = $('seatHeightTarget'), target = input.valueAsNumber;
   const result = $('seatHeightResult');
   if (!Number.isFinite(target) || !input.validity.valid) {
-    result.textContent = 'Enter an absolute elevation from 0 to 250 mm.';
+    result.textContent = 'Enter a base_link elevation from 101.6 to 190.5 mm (the surveyed range).';
     return;
   }
   const current = link;
