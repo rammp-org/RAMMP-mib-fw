@@ -96,3 +96,15 @@ ax.title(a, "Firmware readback of the surveyed rows",
          "SeatLegMap::pose_at on each row's counts. Pitch and roll read within 0.26 deg.")
 ax.save(fig, OUT / "readback-height-error.png")
 print("wrote", sorted(x.name for x in OUT.iterdir()))
+
+# 4. The ROS 2 command: /rammp/seat_command to 137.2 mm, as the MIB reported it.
+ros = list(csv.DictReader(open("docs/new-chair-bringup/data/ros-seat-command-137mm-2026-12-02.csv")))
+fig, a = plt.subplots(figsize=(7.5, 4.2))
+a.plot([float(r["t_s"]) for r in ros], [float(r["reported_elevation_mm"]) for r in ros],
+       color=p["series"][0], label="Reported by the MIB")
+ax.ref_line(a, 137.2, "commanded 137.2 mm, tape 19.4 in at the arm base", status="good")
+a.set_xlabel("Time from the first ROS 2 message, s")
+a.set_ylabel("base_link above floor, mm")
+ax.title(a, "Seat height from a ROS 2 SeatCommand",
+         "ros2 topic pub /rammp/seat_command at 1 Hz; the move starts at the first matched message.")
+ax.save(fig, OUT / "ros-seat-command.png")
