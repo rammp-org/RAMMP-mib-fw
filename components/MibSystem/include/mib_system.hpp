@@ -396,7 +396,11 @@ private:
   std::chrono::steady_clock::time_point estop_hold_until_{}; ///< End of the ESTOP hold; default = no hold (boot latch). State task only.
   std::chrono::steady_clock::time_point estop_last_clear_attempt_{}; ///< Last start_clear_attempt(). State task only.
   std::atomic<rammp::DriveProfile> drive_profile_{rammp::DriveProfile::NORMAL}; ///< Active drive profile.
-  rammp::SeatState seat_state_{}; ///< The seat pose measured from the seat legs (seat task).
+  /// The chassis's pose over the ground, measured from the seat legs (run_seat_step()):
+  /// elevation = height of the base URDF's root-link origin above the plane under the wheels,
+  /// front_back_tilt = pitch (front up positive), lateral_tilt = roll (left up positive), as
+  /// SeatPose. translation stays 0: the carriages are not measured yet.
+  rammp::SeatState seat_state_{};
   std::optional<mib::SeatLegCounts> seat_request_; ///< Queued seat move; seat_state_mutex_.
   std::unique_ptr<espp::Task> seat_task_;          ///< Seat moves, pose and joint states.
   bool seat_moving_{false};                        ///< Seat task only.
