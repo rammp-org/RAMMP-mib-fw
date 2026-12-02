@@ -57,6 +57,43 @@ limited by RC: Alex's fully lowered pose (ML 61,111, MR 57,720, RC 12,158) was p
 and RC had only 284 counts left of the ~2,800 needed to level it. The sweep now levels to 70 %
 of its tilt tolerance before saving. A released RC may creep 60 counts.
 
+**Heights measured, December 2, ~13:00 EST (merged firmware `ab9d6be` in `ota_0`):** Alex
+tape-measured each of the 8 rows from the floor to the **arm base** (bottom of the arm-mount
+extrusion). The table, with counts, level and heights, is saved in git:
+
+- `data/snorlax-level-height-table-2026-12-02.json`: the panel's survey file (rows, accel
+  reference, datum). This is the source of truth.
+- `data/snorlax-level-height-table-2026-12-02.csv`: the panel's CSV export of the same rows.
+- `data/snorlax-level-height-notes-2026-12-02.txt`: the readings in inches as given.
+
+| Row | ML | MR | RC | Arm base (in) | Arm base (mm) | base_link (mm) |
+|---|---|---|---|---|---|---|
+| Auto ML 56123 | 56118 | 62867 | 17669 | 21.5 | 546.1 | 190.5 |
+| Auto ML 56634 | 56599 | 62502 | 17263 | 21.0 | 533.4 | 177.8 |
+| Auto ML 57145 | 57180 | 61895 | 16128 | 20.5 | 520.7 | 165.1 |
+| Auto ML 57656 | 57590 | 61438 | 15339 | 20.125 | 511.2 | 155.6 |
+| Auto ML 58167 | 58249 | 60751 | 14226 | 19.4 | 492.8 | 137.2 |
+| Auto ML 58678 | 58667 | 60192 | 13456 | 19.0 | 482.6 | 127.0 |
+| Auto ML 59189 | 59228 | 59636 | 12665 | 18.375 | 466.7 | 111.1 |
+| Auto ML 59700 | 59665 | 59257 | 12240 | 18.0 | 457.2 | 101.6 |
+
+Height is linear in ML: −25.3 mm per 1,000 counts, every reading within 1.7 mm of the line.
+`base_link` is a point in space just behind the front caster (the old chassis-box hull). At the
+top row Alex measured it at 7.5 in (190.5 mm), so arm base − base_link = 14.0 in (355.6 mm),
+a rigid offset; the base_link column subtracts it.
+
+To restore the table on the bench instead of re-measuring:
+
+```sh
+scp docs/new-chair-bringup/data/snorlax-level-height-table-2026-12-02.json \
+  alex@100.76.151.42:seat-elevation-testing/runs/quick-seat-survey.json
+```
+
+then restart the panel. The rows are only valid for this chair's encoder zero: if a leg is
+re-homed or its controller swapped, re-check a row before trusting the table. After the
+reboot into `ab9d6be`, imu.a read ~0.3–0.4° more tilt than the saved rows at the same counts;
+recheck `reference_accel` before using the IMU to re-level.
+
 The automated sweep is in `tools/mib_panel/bench/auto_seat_survey.py`. Run it
 with no arguments for a five-point simulation spaced 600 ML counts apart.
 Once powered testing resumes, use the updated panel and pass

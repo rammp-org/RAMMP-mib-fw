@@ -1,0 +1,8 @@
+2026-12-02 Auto ML 56123: arm base 21.5 in (546.1 mm), base_link 7.5 in (190.5 mm) above floor; arm base - base_link = 14.0 in (355.6 mm), rigid. base_link = point in space just behind the front caster (Alex photo).
+2026-12-02 Auto ML 56634: arm base 21.0 in (533.4 mm)
+2026-12-02 Auto ML 57145: arm base 20.5 in (520.7 mm)
+2026-12-02 Auto ML 57656: arm base 20.125 in (511.2 mm)
+2026-12-02 Auto ML 58167: arm base 19.4 in (492.8 mm)
+2026-12-02 Auto ML 58678: arm base 19 in (482.6 mm)
+2026-12-02 Auto ML 59189: arm base 18.375 in (466.7 mm)
+2026-12-02 Auto ML 59700: arm base 18 in (457.2 mm)

@@ -1,0 +1,9 @@
+point,utc,ml,mr,rc,pitch_deg,roll_deg,height_mm_measured,height_mm_estimated,height_datum
+Auto ML 56123,2026-12-02T16:25:16.172473+00:00,56118,62867,17669,0.29,0.3,546.1,,arm base (bottom of arm-mount extrusion) to floor
+Auto ML 56634,2026-12-02T16:24:57.206434+00:00,56599,62502,17263,-0.06,0.06,533.4,,arm base (bottom of arm-mount extrusion) to floor
+Auto ML 57145,2026-12-02T16:24:22.259432+00:00,57180,61895,16128,0.06,0.01,520.7,,arm base (bottom of arm-mount extrusion) to floor
+Auto ML 57656,2026-12-02T16:23:53.926096+00:00,57590,61438,15339,0.23,-0.05,511.2,,arm base (bottom of arm-mount extrusion) to floor
+Auto ML 58167,2026-12-02T16:23:15.209364+00:00,58249,60751,14226,0.29,0.01,492.8,,arm base (bottom of arm-mount extrusion) to floor
+Auto ML 58678,2026-12-02T16:21:49.835546+00:00,58667,60192,13456,0.12,0.19,482.6,,arm base (bottom of arm-mount extrusion) to floor
+Auto ML 59189,2026-12-02T16:21:20.493134+00:00,59228,59636,12665,0.06,0.25,466.7,,arm base (bottom of arm-mount extrusion) to floor
+Auto ML 59700,2026-12-02T16:20:54.170164+00:00,59665,59257,12240,-0.24,-0.04,457.2,,arm base (bottom of arm-mount extrusion) to floor
