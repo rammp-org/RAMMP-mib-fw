@@ -52,3 +52,14 @@ The operator identified the manual input as pressure flexing the encoder mount. 
 ### Stationary IMU reference before rear caster commissioning
 
 On December 1 at 19:12 EST (December 2 at 00:12 UTC), 30 Ethernet status snapshots over 11.82 s reported no moving legs. Panel feedback spanned ML 59,303–59,338, MR 60,330–60,346 and RC 11,876–11,877 counts. Every snapshot reported gravity (−0.97, 9.62, −1.57) m/s² at panel precision. The constant reported vector gives a reference for later tilt comparisons. Physical level and IMU update cadence were not established by this capture. [Stationary status samples](data/rc-imu-rest-20261202T001222Z.csv)
+
+### First powered RC steps, December 1
+
+Firmware `0e3e400` installed the operator-selected RC bench range 11,875–24,500 on node 1 M2. Both controller limit records read back correctly. These are operating limits. The rear angle/count calibration remains open.
+
+| Request | Start / target | Firmware outcome | Observed response |
+|---|---|---|---|
+| [+20 counts](data/rc-step-tzbt9f3a.json) | 11,876 / 11,896 | Timed out, median 11,876 | Peak 3.2% PWM and 1.37 A. Operator heard clicking. |
+| [+100 counts](data/rc-step-muh5ealm.json) | 11,876 / 11,976 | Timed out, median 11,963 | Peak 9.7% PWM and 8.72 A. Later released samples were 11,977–11,978 with zero PWM/current. Operator thought it tipped forward. |
+
+On the +100 step the reported gravity vector stayed at (−0.97, 9.62, −1.58) m/s². This observation does not resolve pitch direction. The controller reported failure before the encoder settled. Both tests used the short-move guard, which engaged the panel e-stop on timeout.
