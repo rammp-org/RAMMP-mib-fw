@@ -195,6 +195,38 @@ class BenchTest(unittest.TestCase):
         self.assertEqual(record["after_guard"][3], 0x27)
         self.chair.s.sendall.assert_called_once_with(mibnet.frame(0x40, 8, b"\x01"))
 
+    def test_post_stop_observation_keeps_trip_and_measures_zero_tail(self):
+        self.rc_feedback()
+        request = self.patch("newchair_leg.req")
+        request.return_value = "OK"
+        clock = self.patch("newchair_leg.time")
+        clock.monotonic.side_effect = count(0.0, 0.025)
+        read = self.patch("newchair_leg.read_address")
+        residual = iter([25, 0, 32, 0, 20])
+
+        def motor_sample(*args):
+            if read.call_count == 1:
+                return -1, 0, 0, 0x0840
+            current = next(residual, 0) if self.chair.s.sendall.called else 27
+            return 19, 0, current, 0x0440
+
+        read.side_effect = motor_sample
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(guard.ReadbackError, "still energized"):
+                guard.rc_step(20, directory)
+            record = json.loads(next(Path(directory).glob("*.json")).read_text())
+        observation = record["post_stop_observation"]
+        samples = observation["samples"]
+        self.assertGreaterEqual(samples[-1]["t"] - samples[0]["t"], 2.49)
+        self.assertEqual([row["motor"][2] for row in samples[:6]], [25, 0, 32, 0, 20, 0])
+        self.assertEqual(observation["zero_since_s"], samples[5]["t"])
+        self.assertGreater(observation["zero_tail_s"], 0.5)
+        self.assertTrue(all("imu" in sample["panel"] for sample in samples))
+        self.assertTrue(all(set(sample["panel"]["supports"]) == {"ML", "MR", "RC"}
+                            for sample in samples))
+        self.chair.s.sendall.assert_called_once_with(mibnet.frame(0x40, 8, b"\x01"))
+        request.assert_called_once_with(0x0A, struct.pack("<BBi", 4, 0, 19))
+
     def test_rc_refusal_preserves_reply_and_fails(self):
         self.rc_feedback()
         self.patch("newchair_leg.read_address").return_value = (-1, 0, 0, 0x0840)

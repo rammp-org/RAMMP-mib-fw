@@ -160,6 +160,46 @@ def support_sample(st, t0):
     return {"t": round(time.monotonic() - t0, 3), "supports": supports, "imu": imu}
 
 
+def observe_after_stop(address, move_start):
+    # Read-only. Keep each failed read in the trace and bound retries by wall time.
+    started = time.monotonic()
+    samples = []
+    first_sample_s = None
+    zero_since = None
+    zero_duration = 0.0
+    while not samples or time.monotonic() - started < 4.0:
+        sample = {}
+        try:
+            pos, pwm, current, sw = read_address(*address)
+            sample["motor"] = (pos, pwm, current, sw)
+        except Exception as exc:
+            sample["motor_error"] = str(exc)
+        elapsed = time.monotonic() - started
+        sample["t"] = round(elapsed, 4)
+        if first_sample_s is None:
+            first_sample_s = elapsed
+        if "motor" in sample and pwm == 0 and current == 0 and sw & 0x4f == 0x40:
+            if zero_since is None:
+                zero_since = elapsed
+            zero_duration = elapsed - zero_since
+        else:
+            zero_since = None
+            zero_duration = 0.0
+        try:
+            st = status()
+            sample["estop"] = st.get("estop")
+            sample["panel"] = support_sample(st, move_start)
+        except Exception as exc:
+            sample["panel_error"] = str(exc)
+        samples.append(sample)
+        if elapsed - first_sample_s >= 2.5:
+            break
+        time.sleep(0.03)
+    return {"start_move_s": round(started - move_start, 4), "samples": samples,
+            "zero_since_s": round(zero_since, 4) if zero_duration >= 0.5 else None,
+            "zero_tail_s": round(zero_duration, 4)}
+
+
 def rc_step(counts, run_dir):
     if not 1 <= counts <= 150:
         raise ValueError("rc-step requires a positive increment of at most 150 counts")
@@ -291,7 +331,17 @@ def move(leg, counts, absolute=False, rc_output=None):
         time.sleep(1.0)
     m, g1 = {"last_move": last_result}, None
     release_check = None
-    if rc_output is not None and tripped:
+    observation = None
+    if rc_output is not None and tripped and arrival_reported:
+        observation = observe_after_stop(address, t0)
+        first = observation["samples"][0]
+        release_check = first.get("motor") or {"error": first.get("motor_error")}
+        if observation["zero_since_s"] is None:
+            print("  Post-stop observation did not establish a 0.5 s released zero-current tail")
+        else:
+            print(f"  Post-stop sustained zero began at {observation['zero_since_s']} s "
+                  f"from observation start (zero tail {observation['zero_tail_s']} s)")
+    elif rc_output is not None and tripped:
         try:
             release_check = read_address(*address)
             support_trace.append(support_sample(status(), t0))
@@ -329,6 +379,7 @@ def move(leg, counts, absolute=False, rc_output=None):
     if rc_output is not None:
         record.update(started_utc=started_utc, baseline=baseline, support_trace=support_trace,
                       release_first_seen_s=released_at, after_guard=release_check, command_absolute=True,
+                      post_stop_observation=observation,
                       step_margin_counts=RC_STEP_MARGIN, current_limit_a=current_limit)
         json.dump(record, rc_output)
     else:
