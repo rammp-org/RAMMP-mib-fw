@@ -2,7 +2,7 @@
 
     newchair_leg.py status
     newchair_leg.py move <leg index> <counts> [abs]      relative by default
-    newchair_leg.py rc-step <positive counts> <run directory>   one traced RC step, max 150 counts
+    newchair_leg.py rc-step <signed counts> <run directory>   one traced RC step, max 150 counts
     newchair_leg.py range <leg> <min> <max>
     newchair_leg.py read <leg>                        position, PWM, current, statusword
     newchair_leg.py estop                            latch the panel E-STOP (legs stop within a tick)
@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mibnet import Link, frame
 
 GUARD_SPEED, GUARD_WRONG, GUARD_PWM, GUARD_AMPS, GUARD_OUT = 900, 80, 0.30, 20.0, 100
-RC_STEP_MARGIN = 5  # Counts beyond either end of this single positive step.
+RC_STEP_MARGIN = 5  # Counts beyond either end of this single step.
 STALL_PWM, STALL_COUNTS, STALL_S = 0.05, 15, 2.5
 OUT = "/tmp/newchair_moves"
 L = None
@@ -201,8 +201,8 @@ def observe_after_stop(address, move_start):
 
 
 def rc_step(counts, run_dir):
-    if not 1 <= counts <= 150:
-        raise ValueError("rc-step requires a positive increment of at most 150 counts")
+    if not 1 <= abs(counts) <= 150:
+        raise ValueError("rc-step requires a signed increment with magnitude 1 to 150 counts")
     st = status()
     indexes = [i for i, row in enumerate(st["legs"]) if row.get("name") == "RC"]
     if len(indexes) != 1 or address_for(st, indexes[0]) != (1, 1):
@@ -243,8 +243,9 @@ def move(leg, counts, absolute=False, rc_output=None):
     if not lo <= p0 <= hi:
         raise ReadbackError(f"start count {p0} outside installed limits [{lo}, {hi}]")
     target = counts if absolute else p0 + counts
-    if rc_output is not None and target > hi:
+    if rc_output is not None and not lo <= target <= hi:
         raise ReadbackError("RC step target outside installed limits")
+    step_lo, step_hi = sorted((p0, target))
     want = 1 if target > p0 else -1
     print(f"{lg['name']}: at {p0}, range [{lo}, {hi}], target {target} ({'abs' if absolute else f'{counts:+d}'})")
     trace, tripped, last_status = [], None, 0
@@ -271,8 +272,8 @@ def move(leg, counts, absolute=False, rc_output=None):
             speed = (pos - back[-1][1]) / (t - back[-1][0]) if back else 0
             why = None
             if abs(speed) > GUARD_SPEED: why = f"speed {speed:.0f} counts/s"
-            elif rc_output is not None and not p0 - RC_STEP_MARGIN <= pos <= target + RC_STEP_MARGIN:
-                why = f"count {pos} outside step [{p0}, {target}] with {RC_STEP_MARGIN}-count margin"
+            elif rc_output is not None and not step_lo - RC_STEP_MARGIN <= pos <= step_hi + RC_STEP_MARGIN:
+                why = f"count {pos} outside step [{step_lo}, {step_hi}] with {RC_STEP_MARGIN}-count margin"
             elif want * (pos - p0) < -GUARD_WRONG: why = f"{pos - p0:+d} counts the wrong way"
             elif pwm is not None and abs(pwm) > GUARD_PWM * 32767: why = f"PWM {pwm * 100 / 32767:.1f} %"
             elif cur is not None and abs(cur) / 100 > current_limit: why = f"current {cur / 100:.1f} A"

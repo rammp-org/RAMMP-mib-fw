@@ -145,6 +145,53 @@ class BenchTest(unittest.TestCase):
         self.assertIsNone(record["guard"])
         self.chair.s.sendall.assert_not_called()
 
+    def test_reverse_step_uses_absolute_target_and_verifies_release(self):
+        self.rc_feedback(target=-81)
+        read = self.patch("newchair_leg.read_address")
+        read.side_effect = lambda *args: (69 if read.call_count == 1 else -81, 0, 0, 0x0840)
+        request = self.patch("newchair_leg.req")
+        request.return_value = "OK"
+        self.patch("newchair_leg.time").monotonic.side_effect = count(0.0, 0.025)
+        with tempfile.TemporaryDirectory() as directory:
+            guard.rc_step(-150, directory)
+            record = json.loads(next(Path(directory).glob("*.json")).read_text())
+        request.assert_called_once_with(0x0A, struct.pack("<BBi", 4, 0, -81))
+        self.assertEqual(record["counts"], -150)
+        self.assertEqual(record["trace"][-1][1], -81)
+        self.assertGreaterEqual(record["trace"][-1][0] - record["release_first_seen_s"], 0.999)
+        self.chair.s.sendall.assert_not_called()
+
+    def test_signed_rc_preflight(self):
+        self.rc_feedback()
+        read = self.patch("newchair_leg.read_address")
+        request = self.patch("newchair_leg.req")
+        for start, increment, error, reason in (
+                (0, -151, ValueError, "magnitude"), (0, 151, ValueError, "magnitude"),
+                (0, 0, ValueError, "magnitude"),
+                (-100, -1, guard.ReadbackError, "target outside installed limits"),
+                (100, 1, guard.ReadbackError, "target outside installed limits"),
+                (-101, 1, guard.ReadbackError, "start count"),
+                (101, -1, guard.ReadbackError, "start count")):
+            with self.subTest(start=start, increment=increment), tempfile.TemporaryDirectory() as directory:
+                read.return_value = (start, 0, 0, 0x40)
+                with self.assertRaisesRegex(error, reason):
+                    guard.rc_step(increment, directory)
+        request.assert_not_called()
+        self.chair.s.sendall.assert_not_called()
+
+    def test_reverse_step_guards_both_encoder_edges_and_signed_current(self):
+        self.rc_feedback(target=-20)
+        self.patch("newchair_leg.req").return_value = "OK"
+        for pos, current, guard_reason in ((6, 0, "outside step"), (-26, 0, "outside step"),
+                                           (-15, -1001, "current")):
+            with self.subTest(pos=pos, current=current), tempfile.TemporaryDirectory() as directory:
+                samples = [(0, 0, 0, 0x40), (pos, 0, current, 0x27), (pos, 0, 0, 0x40)]
+                self.chair.s.sendall.reset_mock()
+                with patch.object(guard, "read_address", side_effect=samples):
+                    with self.assertRaisesRegex(guard.ReadbackError, guard_reason):
+                        guard.rc_step(-20, directory)
+                self.chair.s.sendall.assert_called_once_with(mibnet.frame(0x40, 8, b"\x01"))
+
     def test_rc_step_refuses_missing_imu_or_wrong_motor_before_command(self):
         st = self.rc_status()
         self.patch("newchair_leg.status").return_value = st
