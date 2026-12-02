@@ -2,7 +2,7 @@
 
     newchair_leg.py status
     newchair_leg.py move <leg index> <counts> [abs]      relative by default
-    newchair_leg.py rc-step <positive counts> <run directory>   one traced RC step, max 100 counts
+    newchair_leg.py rc-step <positive counts> <run directory>   one traced RC step, max 150 counts
     newchair_leg.py range <leg> <min> <max>
     newchair_leg.py read <leg>                        position, PWM, current, statusword
     newchair_leg.py estop                            latch the panel E-STOP (legs stop within a tick)
@@ -161,8 +161,8 @@ def support_sample(st, t0):
 
 
 def rc_step(counts, run_dir):
-    if not 1 <= counts <= 100:
-        raise ValueError("rc-step requires a positive increment of at most 100 counts")
+    if not 1 <= counts <= 150:
+        raise ValueError("rc-step requires a positive increment of at most 150 counts")
     st = status()
     indexes = [i for i, row in enumerate(st["legs"]) if row.get("name") == "RC"]
     if len(indexes) != 1 or address_for(st, indexes[0]) != (1, 1):
@@ -208,6 +208,7 @@ def move(leg, counts, absolute=False, rc_output=None):
     want = 1 if target > p0 else -1
     print(f"{lg['name']}: at {p0}, range [{lo}, {hi}], target {target} ({'abs' if absolute else f'{counts:+d}'})")
     trace, tripped, last_status = [], None, 0
+    current_limit = 10.0 if rc_output is not None else GUARD_AMPS
     arrival_reported = False
     released_at = None
     saw_moving = False
@@ -234,7 +235,7 @@ def move(leg, counts, absolute=False, rc_output=None):
                 why = f"count {pos} outside step [{p0}, {target}] with {RC_STEP_MARGIN}-count margin"
             elif want * (pos - p0) < -GUARD_WRONG: why = f"{pos - p0:+d} counts the wrong way"
             elif pwm is not None and abs(pwm) > GUARD_PWM * 32767: why = f"PWM {pwm * 100 / 32767:.1f} %"
-            elif cur is not None and abs(cur) / 100 > GUARD_AMPS: why = f"current {cur / 100:.1f} A"
+            elif cur is not None and abs(cur) / 100 > current_limit: why = f"current {cur / 100:.1f} A"
             elif pos < lo - GUARD_OUT or pos > hi + GUARD_OUT: why = f"count {pos} outside [{lo}, {hi}]"
             else:
                 win = [x for x in trace if x[0] >= t - STALL_S]
@@ -328,7 +329,7 @@ def move(leg, counts, absolute=False, rc_output=None):
     if rc_output is not None:
         record.update(started_utc=started_utc, baseline=baseline, support_trace=support_trace,
                       release_first_seen_s=released_at, after_guard=release_check, command_absolute=True,
-                      step_margin_counts=RC_STEP_MARGIN)
+                      step_margin_counts=RC_STEP_MARGIN, current_limit_a=current_limit)
         json.dump(record, rc_output)
     else:
         os.makedirs(OUT, exist_ok=True)
