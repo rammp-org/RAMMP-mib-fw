@@ -1717,11 +1717,20 @@ bool MibSystem::update_imu() {
   }
   imu_reading_ok_.store(ok);
 
-  const auto now = std::chrono::steady_clock::now();
-  if (ok && now - imu_last_publish_ >= mib::config::imu_publish_interval) {
-    imu_last_publish_ = now;
+  // Counted in reads, not in elapsed time: the reads are 10 ms apart give or take the
+  // scheduler, and a read a moment early would put the sample off by a whole read.
+  constexpr int reads_per_publish =
+      mib::config::imu_publish_interval / mib::config::imu_task_interval;
+  static_assert(reads_per_publish >= 1 &&
+                mib::config::imu_publish_interval % mib::config::imu_task_interval ==
+                    std::chrono::milliseconds{0},
+                "the IMU publish interval is a whole number of reads");
+  if (ok && ++imu_reads_since_publish_ >= reads_per_publish) {
+    imu_reads_since_publish_ = 0;
     publish_imu(imu->data());
   }
+
+  const auto now = std::chrono::steady_clock::now();
 
   // Logging shares the publication rate so a failing bus does not flood the console.
   if (now - last_imu_log_ < mib::config::publication_task_interval) {

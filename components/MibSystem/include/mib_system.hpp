@@ -462,7 +462,7 @@ private:
   std::chrono::steady_clock::time_point last_imu_log_{};  ///< Last IMU log time; IMU task only.
   std::chrono::steady_clock::time_point imu_next_wake_{}; ///< Next IMU read time; IMU task only.
   std::atomic<bool> imu_reading_ok_{false}; ///< True if the latest IMU read succeeded.
-  std::chrono::steady_clock::time_point imu_last_publish_{}; ///< IMU task only.
+  int imu_reads_since_publish_{0}; ///< Good reads since the last /base/imu; IMU task only.
   std::unique_ptr<espp::Publisher<rammp::Imu>> imu_publisher_; ///< /base/imu.
   std::unique_ptr<espp::Task> odometry_task_; ///< Publishes odometry at 20 Hz.
   std::unique_ptr<espp::Task> leg_task_;      ///< Runs the leg actuators' move engines.
