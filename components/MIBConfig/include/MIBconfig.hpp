@@ -8,8 +8,9 @@
 #include "arbiter.hpp"
 #include "battery_gauge.hpp"
 #include "driver/gpio.h"
-#include "seat_model.hpp"
 #include "messages/battery_message.hpp"
+#include "seat_geometry.hpp"
+#include "seat_model.hpp"
 
 namespace mib::config {
 
@@ -683,4 +684,23 @@ inline constexpr const ActuatorConfig &actuator_config(Leg leg) {
   return actuators[static_cast<std::size_t>(leg)];
 }
 
+/// @brief How often the seat task checks for a new seat target and, while the seat legs move,
+/// reports where the seat is.
+inline constexpr auto seat_task_interval = std::chrono::milliseconds{100};
+inline constexpr auto seat_report_interval = std::chrono::milliseconds{500};
+
+/// @brief A seat move that has not reached its target in this long is stopped.
+inline constexpr auto seat_move_timeout = std::chrono::seconds{30};
+
+/// @brief Floor on a seat leg's speed, as a fraction of its profile velocity, when its speed is
+/// scaled down so the three legs arrive together. Too slow a speed makes the controller's
+/// velocity loop cog.
+inline constexpr float seat_min_speed_fraction = 0.25f;
+
+// A zero gear ratio would make actuator degrees -> joint position divide by zero.
+static_assert(seat_geometry.main_left_transmission.deg_per_unit != 0.0f);
+static_assert(seat_geometry.main_right_transmission.deg_per_unit != 0.0f);
+static_assert(seat_geometry.rear_caster_transmission.deg_per_unit != 0.0f);
+static_assert(seat_geometry.left_carriage_transmission.deg_per_unit != 0.0f);
+static_assert(seat_geometry.right_carriage_transmission.deg_per_unit != 0.0f);
 } // namespace mib::config
