@@ -161,6 +161,23 @@ failed SDOs are counted and tolerated.
 the median over 200 ms), profile and elapsed time, the time from profile end to release,
 the PWM and current read after the release, and the SDO failures tolerated.
 
+#### Snorlax RC release verification
+
+The snorlax bench build uses an additional release check on RC. As soon as its powered
+settling criteria pass, the actuator disables voltage. Its outcome stays `MOVING` while
+the leg task reads drive state, PWM, current and encoder position in sequence, one
+field per tick. Every reading comes after the acknowledged disable. A full round normally
+takes four 10 ms ticks. A round older than 150 ms fails, as does verification lasting
+3 s. The physical e-stop and software stop can interrupt this phase. A retarget is refused
+until it ends.
+
+Every round must show switch-on disabled, zero PWM and a count within the configured
+target tolerance. The entire post-release position span, including the median at disable,
+may be at most five counts. Residual current up to 300 mA in magnitude can settle. Once
+a zero-current round is seen, subsequent current must remain zero for at least 500 ms.
+Only then is the outcome `ARRIVED`. See the [December 1 chair traces](../../docs/new-chair-bringup/seat-elevation-test.md)
+for the measured residual currents and released encoder readings.
+
 ### Ticks: who calls poll()
 
 The owner calls `poll()` (the BSP's `poll_actuators()`) every `Actuator::kTickPeriod`,

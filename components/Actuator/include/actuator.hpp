@@ -158,7 +158,7 @@ public:
     uint32_t serial{0};
     int32_t start{0};       ///< Median count the move started from.
     int32_t target{0};      ///< Where it was going (after clamping).
-    int32_t final_count{0}; ///< Median count when it ended (ARRIVED / FAILED / STOPPED).
+    int32_t final_count{0}; ///< Final median, or a direct count from release verification.
     /// Counts the median of the last 200 ms of reads moved per second, the largest seen.
     float peak_speed{0};
     float profile_s{0};     ///< Planned profile duration, seconds (of the last plan).
