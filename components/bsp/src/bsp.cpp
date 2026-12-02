@@ -262,6 +262,9 @@ bool MIB::init_actuators() {
                        .heartbeat_consumer = heartbeat_consumer},
         .jog_step = row.jog_step,
         .tolerance = row.tolerance,
+#ifdef MIB_SNORLAX_RC_BENCH
+        .verify_release = row.leg == mib::config::Leg::REAR_CASTER,
+#endif
         .hardware_limits = row.hardware_limits,
         .homing = {.required = row.incremental_encoder,
                    .direction = row.home_direction,

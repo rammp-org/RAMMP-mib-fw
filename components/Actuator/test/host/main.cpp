@@ -8,6 +8,7 @@
 #include <cstdio>
 
 #include "motion_profile.hpp"
+#include "release_check.hpp"
 
 using mib::MotionProfile;
 
@@ -194,6 +195,52 @@ void setpoint_follows_a_retarget() {
   CHECK(near(b.setpoint(0.0, kLead), before));
 }
 
+void verify_snorlax_release() {
+  using Check = mib::ReleaseCheck;
+  using R = Check::Result;
+  using namespace std::chrono_literals;
+  const Check::Clock::time_point start{};
+  Check check;
+  const auto reset = [&] { check.begin(start, 12708); };
+  const auto round = [&](int t_ms, int disabled, int pwm, int current_ma, int pos) {
+    R r = R::Waiting;
+    for (auto value : {disabled, pwm, current_ma, pos}) {
+      r = check.observe(value, start + std::chrono::milliseconds(t_ms), 12717, 25);
+      if (r != R::Waiting) break;
+      t_ms += 10;
+    }
+    return r;
+  };
+  std::printf("RC release: bounded residual, sustained zero, target and drift, freshness and timeout\n");
+  reset();
+  for (int t = 10; t < 900; t += 50)
+    CHECK(round(t, 1, 0, 250, 12707) == R::Waiting);
+  for (int t = 910; t < 1410; t += 50)
+    CHECK(round(t, 1, 0, 0, 12708) == R::Waiting);
+  CHECK(round(1410, 1, 0, 0, 12708) == R::Arrived);
+  reset();
+  CHECK(round(10, 0, 0, 0, 12708) == R::Failed);
+  reset();
+  CHECK(round(10, 1, -1, 0, 12708) == R::Failed);
+  reset();
+  CHECK(round(10, 1, 0, -310, 12708) == R::Failed);
+  reset();
+  CHECK(round(10, 1, 0, 0, 12708) == R::Waiting);
+  CHECK(round(60, 1, 0, 10, 12708) == R::Failed);
+  reset();
+  CHECK(round(10, 1, 0, 0, 12702) == R::Failed); // within target tolerance, excessive drift
+  reset();
+  check.begin(start, 12690);
+  CHECK(round(10, 1, 0, 0, 12691) == R::Failed); // stable but outside target tolerance
+  reset();
+  CHECK(round(10, 1, 0, 0, 12708) == R::Waiting);
+  CHECK(check.check_time(start + 191ms) == R::Failed); // cannot skip the zero tail
+  reset();
+  for (int t = 10; t < 2990; t += 50)
+    CHECK(round(t, 1, 0, 300, 12708) == R::Waiting);
+  CHECK(check.check_time(start + 3000ms) == R::Failed);
+}
+
 } // namespace
 
 int main() {
@@ -203,10 +250,11 @@ int main() {
   lead_never_past_target();
   retargets();
   setpoint_follows_a_retarget();
+  verify_snorlax_release();
   if (failures != 0) {
     std::printf("%d check(s) FAILED\n", failures);
     return 1;
   }
-  std::printf("all motion profile checks passed\n");
+  std::printf("all actuator host checks passed\n");
   return 0;
 }

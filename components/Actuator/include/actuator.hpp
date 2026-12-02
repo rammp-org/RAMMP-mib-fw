@@ -13,6 +13,7 @@
 #include "canopen_client.hpp"
 #include "mcp266.hpp"
 #include "motion_profile.hpp"
+#include "release_check.hpp"
 
 namespace mib {
 
@@ -134,6 +135,7 @@ public:
     /// A fresh move starts from the median of kMedianSamples reads, which must spread less
     /// than this (a glitching encoder is refused, not followed).
     int32_t max_start_spread{200};
+    bool verify_release{false};    ///< Verify released position/output before reporting arrival.
     bool hardware_limits{false};   ///< Limit switches are wired to the controller.
     Homing homing{};               ///< Leave required=false for an absolute encoder.
     ActuatorStore *store{nullptr}; ///< Where ranges and positions persist; may be null.
@@ -337,6 +339,7 @@ private:
     IDLE,
     ACQUIRE,  ///< Reading the encoder kMedianSamples times for the start count.
     STREAM,   ///< Streaming the profile; then waiting for the median to settle.
+    VERIFY_RELEASE, ///< Disabled, awaiting a stable zero-output tail before arrival.
     RELEASED, ///< Disabled; PWM and current are read into the result shortly after.
   };
   enum class Handshake : uint8_t { SET, CLEAR };
@@ -366,9 +369,11 @@ private:
   void finish_locked(Outcome outcome, const char *reason);
   /// One poll() tick of a move. Caller holds mcp_mutex_.
   bool tick_locked();
+  bool verify_release_locked(uint32_t serial);
   void push_count(int32_t counts, std::chrono::steady_clock::time_point at);
   std::optional<int32_t> history_median() const; ///< Caller holds state_mutex_.
   bool read_status_locked(Status &status, std::error_code &ec);
+  bool read_mirror_locked(uint16_t index, int32_t &value, std::error_code &ec);
   bool read_position_locked(int32_t &counts, std::error_code &ec);
   uint16_t object(uint16_t m1_index) const; ///< 0x6xxx object of this channel.
 
@@ -392,6 +397,7 @@ private:
   std::chrono::steady_clock::time_point move_t0_{};
   std::chrono::steady_clock::time_point last_handshake_{};
   Handshake handshake_{Handshake::SET};
+  ReleaseCheck release_check_;
   bool final_sent_{false};    ///< The last SET carried the final target.
   bool final_latched_{false}; ///< ...and its CLEAR went through: nothing left to stream.
   std::optional<std::chrono::steady_clock::time_point> settled_since_;

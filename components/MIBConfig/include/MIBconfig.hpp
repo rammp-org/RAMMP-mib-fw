@@ -621,7 +621,7 @@ inline constexpr ActuatorConfig actuators[leg_count] = {
      .max_speed = 25,
      .acceleration = 80,
      .lead_ms = 250,
-     .tolerance = 10,
+     .tolerance = 25, // Counts for settling; survey level is evaluated separately by IMU.
      .jog_step = 20,
      .tuning = bringup_tuning,
 #else
