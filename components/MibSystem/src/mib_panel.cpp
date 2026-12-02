@@ -326,6 +326,18 @@ void MibSystem::handle_panel_frame(const espp::stream_frame::Frame &f,
       reply_error(reply, f.type, why);
     return;
   }
+  case P::kSeatCounts: {
+    if (!need(12))
+      return;
+    std::string why;
+    if (request_seat_counts({.main_left = get_i32(p, 0), .main_right = get_i32(p, 4),
+                             .rear_caster = get_i32(p, 8)},
+                            &why))
+      reply_ok(reply, f.type);
+    else
+      reply_error(reply, f.type, why);
+    return;
+  }
   case P::kLegRange: {
     if (!need(9))
       return;
@@ -534,14 +546,17 @@ std::string MibSystem::status_json() {
     }
   }
   json += "]";
-  // The IMU as read by its task (gravity m/s^2, gyro rad/s, BNO055 sensor frame): the chair's
-  // tilt whatever way the IMU is mounted (vertical on the 2026-11-19 chair).
+  // The IMU as read by its task (m/s^2, gyro rad/s, BNO055 sensor frame): the chair's tilt
+  // whatever way the IMU is mounted (vertical on the 2026-11-19 chair). "g" is the fusion's
+  // gravity estimate; "a" is the accelerometer. The fusion's gravity held still through slow
+  // RC jogs on the bench (2026-12-01) while the gyro updated, so measure a settled tilt from "a".
   if (auto *imu = mib_.imu(); imu != nullptr && imu_reading_ok_.load()) {
     const auto d = imu->data();
-    json += fmt::format(",\"imu\":{{\"g\":[{:.3f},{:.3f},{:.3f}],\"gyro\":[{:.4f},{:.4f},{:.4f}],"
-                        "\"cal\":[{},{},{},{}]}}",
-                        d.gravity_mps2.x, d.gravity_mps2.y, d.gravity_mps2.z, d.gyro_radps.x,
-                        d.gyro_radps.y, d.gyro_radps.z, d.calibration.system, d.calibration.gyro,
+    json += fmt::format(",\"imu\":{{\"g\":[{:.3f},{:.3f},{:.3f}],\"a\":[{:.3f},{:.3f},{:.3f}],"
+                        "\"gyro\":[{:.4f},{:.4f},{:.4f}],\"cal\":[{},{},{},{}]}}",
+                        d.gravity_mps2.x, d.gravity_mps2.y, d.gravity_mps2.z, d.accel_mps2.x,
+                        d.accel_mps2.y, d.accel_mps2.z, d.gyro_radps.x, d.gyro_radps.y,
+                        d.gyro_radps.z, d.calibration.system, d.calibration.gyro,
                         d.calibration.accel, d.calibration.mag);
   }
   json += "}";

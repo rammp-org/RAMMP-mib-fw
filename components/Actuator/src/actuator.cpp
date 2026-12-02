@@ -1091,7 +1091,7 @@ void Actuator::finish_locked(Outcome outcome, const char *reason) {
       return; // stop() owns the terminal state
     }
     if (verify && released) {
-      release_check_.begin(Clock::now(), result_.final_count);
+      release_check_.begin(Clock::now() + kReleaseReadbackDelay);
       return;
     }
     if (result_.serial == serial) { // not replaced by a new move meanwhile
@@ -1125,6 +1125,9 @@ bool Actuator::verify_release_locked(uint32_t serial) {
   using Field = ReleaseCheck::Field;
   using Result = ReleaseCheck::Result;
   const auto acquired = Clock::now();
+  if (acquired < release_check_.readback_start()) {
+    return true;
+  }
   auto verdict = release_check_.check_time(acquired);
   const auto field = release_check_.field();
   std::error_code ec;

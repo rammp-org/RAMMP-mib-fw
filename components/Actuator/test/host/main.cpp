@@ -201,7 +201,7 @@ void verify_snorlax_release() {
   using namespace std::chrono_literals;
   const Check::Clock::time_point start{};
   Check check;
-  const auto reset = [&] { check.begin(start, 12708); };
+  const auto reset = [&] { check.begin(start); };
   const auto round = [&](int t_ms, int disabled, int pwm, int current_ma, int pos) {
     R r = R::Waiting;
     for (auto value : {disabled, pwm, current_ma, pos}) {
@@ -211,13 +211,11 @@ void verify_snorlax_release() {
     }
     return r;
   };
-  std::printf("RC release: bounded residual, sustained zero, target and drift, freshness and timeout\n");
+  std::printf("RC release: bounded current, 500 ms released tail, target and drift, freshness\n");
   reset();
-  for (int t = 10; t < 900; t += 50)
-    CHECK(round(t, 1, 0, 250, 12707) == R::Waiting);
-  for (int t = 910; t < 1410; t += 50)
-    CHECK(round(t, 1, 0, 0, 12708) == R::Waiting);
-  CHECK(round(1410, 1, 0, 0, 12708) == R::Arrived);
+  for (int t = 10; t < 510; t += 50)
+    CHECK(round(t, 1, 0, 250, 12707) == R::Waiting); // steady sensor offset inside the bound
+  CHECK(round(510, 1, 0, 250, 12708) == R::Arrived);
   reset();
   CHECK(round(10, 0, 0, 0, 12708) == R::Failed);
   reset();
@@ -225,19 +223,21 @@ void verify_snorlax_release() {
   reset();
   CHECK(round(10, 1, 0, -310, 12708) == R::Failed);
   reset();
+  for (int t = 10; t < 510; t += 50) // snorlax: offset flickering through zero, 2026-12-02
+    CHECK(round(t, 1, 0, t % 100 == 10 ? 0 : 160, 12708) == R::Waiting);
+  CHECK(round(510, 1, 0, 0, 12708) == R::Arrived);
+  reset();
   CHECK(round(10, 1, 0, 0, 12708) == R::Waiting);
-  CHECK(round(60, 1, 0, 10, 12708) == R::Failed);
+  CHECK(round(60, 1, 3, 0, 12708) == R::Failed); // output returns after release
   reset();
-  CHECK(round(10, 1, 0, 0, 12702) == R::Failed); // within target tolerance, excessive drift
+  CHECK(round(10, 1, 0, 0, 12702) == R::Waiting);
+  CHECK(round(60, 1, 0, 0, 12708) == R::Failed); // within target tolerance, excessive drift
   reset();
-  check.begin(start, 12690);
   CHECK(round(10, 1, 0, 0, 12691) == R::Failed); // stable but outside target tolerance
   reset();
   CHECK(round(10, 1, 0, 0, 12708) == R::Waiting);
-  CHECK(check.check_time(start + 191ms) == R::Failed); // cannot skip the zero tail
+  CHECK(check.check_time(start + 191ms) == R::Failed); // cannot skip the released tail
   reset();
-  for (int t = 10; t < 2990; t += 50)
-    CHECK(round(t, 1, 0, 300, 12708) == R::Waiting);
   CHECK(check.check_time(start + 3000ms) == R::Failed);
 }
 

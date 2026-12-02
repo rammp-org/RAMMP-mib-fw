@@ -505,6 +505,32 @@ inline constexpr ActuatorTuning bringup_tuning{
     .profile_velocity = 20000,
 };
 
+// Loaded new-chair legs stick-slip near the target: RC needed ~6.5 % PWM to break away while
+// position P 1.5 asked ~1 % at 54 counts of error, and the velocity integral took 0.6-1 s per
+// 20-40-count lurch (snorlax bench, 2026-12-02). ML stalled on sub-100-count jogs at 13.6 %
+// PWM. Raise position P and triple the velocity integral so the push builds faster.
+inline constexpr std::uint32_t new_chair_velocity_i = 3 * 1701;
+inline constexpr auto new_chair_main_tuning = [] {
+  auto tuning = bringup_tuning;
+  tuning.position_p = 3072; // 3.0
+  tuning.velocity_i = new_chair_velocity_i;
+  return tuning;
+}();
+inline constexpr std::uint32_t new_chair_main_lead_ms = 333; // 1 / position P
+#ifdef MIB_SNORLAX_RC_BENCH
+inline constexpr std::uint32_t new_chair_main_speed = 800;
+inline constexpr std::uint32_t new_chair_main_acceleration = 1000;
+inline constexpr auto snorlax_rear_tuning = [] {
+  auto tuning = bringup_tuning;
+  tuning.position_p = 2560; // 2.5
+  tuning.velocity_i = new_chair_velocity_i;
+  return tuning;
+}();
+#else
+inline constexpr std::uint32_t new_chair_main_speed = 200;
+inline constexpr std::uint32_t new_chair_main_acceleration = 400;
+#endif
+
 /// @brief Placeholder for legs never tuned: all gains 0, so a leg commissioned by mistake
 /// produces no output. Tune a leg (Motion Studio or the Actuator example) before
 /// commissioning it.
@@ -531,7 +557,7 @@ inline constexpr ActuatorConfig actuators[leg_count] = {
     // ~60,290; stored clamps 58,000..64,000 and 60,000..66,000. Which leg each is and which way
     // +counts goes are NOT known yet: stroke_sign 0. The range is the count read +-300 (inside
     // the stored clamp) so a leg that runs the wrong way leaves it within ~300 counts. Speed
-    // capped at 200 counts/s. Widen the range only by calibration (LEG_CALIBRATE + jogs).
+    // starts at 200 counts/s in the normal build. Widen the range through calibration.
     {.leg = Leg::MAIN_RIGHT,
      .name = "MR",
      .node_id = 3,
@@ -540,12 +566,12 @@ inline constexpr ActuatorConfig actuators[leg_count] = {
      .min_counts = 59280,
      .max_counts = 59880,
      .stroke_sign = 0,
-     .max_speed = 200,
-     .acceleration = 400,
-     .lead_ms = 1000, // 1 / position P 1.0
+     .max_speed = new_chair_main_speed,
+     .acceleration = new_chair_main_acceleration,
+     .lead_ms = new_chair_main_lead_ms,
      .tolerance = 50,
      .jog_step = 50,
-     .tuning = bringup_tuning,
+     .tuning = new_chair_main_tuning,
      .hardware_limits = false,
      .incremental_encoder = false,
      .home_direction = 0,
@@ -558,12 +584,12 @@ inline constexpr ActuatorConfig actuators[leg_count] = {
      .min_counts = 60000,
      .max_counts = 60600,
      .stroke_sign = 0,
-     .max_speed = 200,
-     .acceleration = 400,
-     .lead_ms = 1000,
+     .max_speed = new_chair_main_speed,
+     .acceleration = new_chair_main_acceleration,
+     .lead_ms = new_chair_main_lead_ms,
      .tolerance = 50,
      .jog_step = 50,
-     .tuning = bringup_tuning,
+     .tuning = new_chair_main_tuning,
      .hardware_limits = false,
      .incremental_encoder = false,
      .home_direction = 0,
@@ -618,12 +644,12 @@ inline constexpr ActuatorConfig actuators[leg_count] = {
      .min_counts = 11875,
      .max_counts = 24500,
      .stroke_sign = 0,
-     .max_speed = 25,
-     .acceleration = 80,
+     .max_speed = 500,
+     .acceleration = 160,
      .lead_ms = 250,
      .tolerance = 25, // Counts for settling; survey level is evaluated separately by IMU.
      .jog_step = 20,
-     .tuning = bringup_tuning,
+     .tuning = snorlax_rear_tuning,
 #else
      .commissioned = false,
      .min_counts = 0,

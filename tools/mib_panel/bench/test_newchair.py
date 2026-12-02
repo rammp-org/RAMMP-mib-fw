@@ -182,8 +182,8 @@ class BenchTest(unittest.TestCase):
     def test_reverse_step_guards_both_encoder_edges_and_signed_current(self):
         self.rc_feedback(target=-20)
         self.patch("newchair_leg.req").return_value = "OK"
-        for pos, current, guard_reason in ((6, 0, "outside step"), (-26, 0, "outside step"),
-                                           (-15, -1001, "current")):
+        for pos, current, guard_reason in ((81, 0, "outside step"), (-101, 0, "outside step"),
+                                           (-15, -2501, "current")):
             with self.subTest(pos=pos, current=current), tempfile.TemporaryDirectory() as directory:
                 samples = [(0, 0, 0, 0x40), (pos, 0, current, 0x27), (pos, 0, 0, 0x40)]
                 self.chair.s.sendall.reset_mock()
@@ -191,6 +191,15 @@ class BenchTest(unittest.TestCase):
                     with self.assertRaisesRegex(guard.ReadbackError, guard_reason):
                         guard.rc_step(-20, directory)
                 self.chair.s.sendall.assert_called_once_with(mibnet.frame(0x40, 8, b"\x01"))
+
+    def test_support_sample_checks_accelerometer_only_when_reported(self):
+        st = self.rc_status()
+        self.assertNotIn("a", guard.support_sample(st, 0)["imu"])
+        st["imu"]["a"] = [-0.8, 9.7, -1.3]
+        self.assertEqual(guard.support_sample(st, 0)["imu"]["a"], [-0.8, 9.7, -1.3])
+        st["imu"]["a"] = [-0.8, float("nan"), -1.3]
+        with self.assertRaisesRegex(guard.ReadbackError, "IMU a"):
+            guard.support_sample(st, 0)
 
     def test_rc_step_refuses_missing_imu_or_wrong_motor_before_command(self):
         st = self.rc_status()
@@ -242,6 +251,58 @@ class BenchTest(unittest.TestCase):
         self.assertEqual(record["after_guard"][3], 0x27)
         self.chair.s.sendall.assert_called_once_with(mibnet.frame(0x40, 8, b"\x01"))
 
+    def test_survey_accepts_a_small_rc_miss_only_after_release(self):
+        self.rc_feedback(
+            outcome="FAILED", final=-8,
+            reason="not within 25 counts 2.0 s after the profile ended (median -8)")
+        read = self.patch("newchair_leg.read_address")
+        read.side_effect = lambda *args: (-80, 0, 0, 0x40) if read.call_count == 1 else (-8, 0, 20, 0x40)
+        self.patch("newchair_leg.req").return_value = "OK"
+        self.patch("newchair_leg.time").monotonic.side_effect = count(0.0, 0.025)
+        with tempfile.TemporaryDirectory() as directory:
+            result = guard.rc_step(99, directory, release_current_limit=30, arrival_tolerance=40)
+        self.assertEqual(result["outcome"], "FAILED")
+        self.assertTrue(result["within_survey_tolerance"])
+        self.chair.s.sendall.assert_not_called()
+
+    def short_step(self, final, held, tolerance=25):
+        self.rc_feedback(
+            outcome="FAILED", final=final,
+            reason=f"not within 25 counts 2.0 s after the profile ended (median {final})")
+        read = self.patch("newchair_leg.read_address")
+        read.side_effect = lambda *args: (-80, 0, 0, 0x40) if read.call_count == 1 else (held, 0, 20, 0x40)
+        self.patch("newchair_leg.req").return_value = "OK"
+        self.patch("newchair_leg.time").monotonic.side_effect = count(0.0, 0.025)
+        with tempfile.TemporaryDirectory() as directory:
+            return guard.rc_step(99, directory, release_current_limit=30, arrival_tolerance=tolerance)
+
+    def test_released_undershoot_is_reported_without_estop(self):
+        result = self.short_step(-30, -30)
+        self.assertEqual(result["outcome"], "FAILED")
+        self.assertTrue(result["stopped_short"])
+        self.chair.s.sendall.assert_not_called()
+
+    def test_release_check_shortfall_is_reported_without_estop(self):
+        self.rc_feedback(outcome="FAILED", final=-30,
+                         reason="released position outside target tolerance")
+        read = self.patch("newchair_leg.read_address")
+        read.side_effect = lambda *args: (-80, 0, 0, 0x40) if read.call_count == 1 else (-30, 0, 20, 0x40)
+        self.patch("newchair_leg.req").return_value = "OK"
+        self.patch("newchair_leg.time").monotonic.side_effect = count(0.0, 0.025)
+        with tempfile.TemporaryDirectory() as directory:
+            result = guard.rc_step(99, directory, release_current_limit=30, arrival_tolerance=25)
+        self.assertTrue(result["stopped_short"])
+        self.chair.s.sendall.assert_not_called()
+
+    def test_overshoot_or_drift_after_stopping_still_estops(self):
+        with self.assertRaisesRegex(guard.ReadbackError, "FAILED"):
+            self.short_step(22, 22, tolerance=0)  # past the 19 target: never "short"
+        self.chair.s.sendall.assert_called_once_with(mibnet.frame(0x40, 8, b"\x01"))
+        self.chair.s.sendall.reset_mock()
+        with self.assertRaisesRegex(guard.ReadbackError, "after stopping short"):
+            self.short_step(-30, 40)
+        self.chair.s.sendall.assert_called_once_with(mibnet.frame(0x40, 8, b"\x01"))
+
     def test_post_stop_observation_keeps_trip_and_measures_zero_tail(self):
         self.rc_feedback()
         request = self.patch("newchair_leg.req")
@@ -288,13 +349,13 @@ class BenchTest(unittest.TestCase):
     def test_rc_aborts_on_overshoot(self):
         self.rc_feedback()
         read = self.patch("newchair_leg.read_address")
-        read.side_effect = lambda *args: (-1 if read.call_count == 1 else 25, 0, 0, 0x0840)
+        read.side_effect = lambda *args: (-1 if read.call_count == 1 else 100, 0, 0, 0x0840)
         self.patch("newchair_leg.req").return_value = "OK"
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(guard.ReadbackError, "outside step"):
                 guard.rc_step(20, directory)
             record = json.loads(next(Path(directory).glob("*.json")).read_text())
-        self.assertEqual(record["step_margin_counts"], 5)
+        self.assertEqual(record["step_margin_counts"], 80)
         self.chair.s.sendall.assert_called_once()
 
     def test_rc_rejects_wrong_terminal_target_controller_failure_and_stale_result(self):
@@ -359,6 +420,60 @@ class BenchTest(unittest.TestCase):
         link.buf = bytes(packet)
         with self.assertRaisesRegex(ValueError, "CRC"):
             next(link.frames())
+
+
+class GroupMove(unittest.TestCase):
+    LEGS = [dict(name=n, node_id=node, channel=ch, online=True, pos=pos, pos_age_ms=10,
+                 min=0, max=30000, moving=False)
+            for n, node, ch, pos in (("MR", 3, 0, 20000), ("ML", 3, 1, 10000), ("RC", 1, 1, 15000))]
+
+    def run_group(self, current=100, outcomes=("moving", "moving", "arrived")):
+        replies = iter(outcomes)
+        states = lambda: {"legs": self.LEGS, "estop": {"latched": False},
+                          "seat_elevation_outcome": next(replies, "arrived")}
+        with patch.object(guard, "status", side_effect=states), \
+                patch.object(guard, "req", return_value="OK") as request, \
+                patch.object(guard, "read_address", side_effect=lambda node, ch: (
+                    {(3, 0): 20000, (3, 1): 10000, (1, 1): 15000}[(node, ch)], 0, current, 0x27)), \
+                patch.object(guard, "estop") as stop, \
+                patch.object(guard.time, "sleep"), patch("builtins.print"):
+            try:
+                return guard.group_move({"ML": 10100, "MR": 20050, "RC": 15020}), request, stop
+            except guard.ReadbackError as error:
+                return error, request, stop
+
+    def test_sends_one_seat_counts_command_and_waits_for_arrival(self):
+        result, request, stop = self.run_group()
+        request.assert_called_once_with(0x10, struct.pack("<iii", 10100, 20050, 15020))
+        self.assertEqual(result["outcome"], "arrived")
+        stop.assert_not_called()
+
+    def test_a_dropped_sdo_reply_does_not_stop_the_group(self):
+        counts = {(3, 0): 20000, (3, 1): 10000, (1, 1): 15000}
+        calls = []
+
+        def read(node, ch):
+            calls.append(1)
+            if len(calls) == 2:
+                raise guard.ReadbackError("missing or invalid SDO reply for node 1 0x2030:2")
+            return counts[(node, ch)], 0, 100, 0x27
+
+        replies = iter(("moving", "arrived"))
+        with patch.object(guard, "status", side_effect=lambda: {
+                    "legs": self.LEGS, "estop": {"latched": False},
+                    "seat_elevation_outcome": next(replies, "arrived")}), \
+                patch.object(guard, "req", return_value="OK"), \
+                patch.object(guard, "read_address", side_effect=read), \
+                patch.object(guard, "estop") as stop, \
+                patch.object(guard.time, "sleep"), patch("builtins.print"):
+            result = guard.group_move({"ML": 10100, "MR": 20050, "RC": 15020})
+        self.assertEqual(result["outcome"], "arrived")
+        stop.assert_not_called()
+
+    def test_overcurrent_on_any_leg_estops(self):
+        result, _, stop = self.run_group(current=2600)
+        self.assertIn("current 26.0 A", str(result))
+        stop.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -13,8 +13,10 @@ Legs: 0 = MR (right, node 3 M1): -counts LOWERS, +counts lifts.
       Use status to identify RC and other legs by index. All addresses come from status.
 
 While a leg moves, its count, PWM and current are read over SDO every ~50 ms and the panel
-E-STOP is sent at once if: speed > 900 counts/s, > 80 counts the wrong way, |PWM| > 30 %,
-current > 20 A, or the count leaves the leg's range by > 100. Every move's trace is saved.
+E-STOP is sent at once if: speed > 1200 counts/s over 0.3 s, > 200 counts the wrong way,
+|PWM| > 40 %, current > 25 A, or the count leaves the leg's range by > 100. Every move's trace
+is saved. Relaxed 2026-12-02 at Alex's request: ML's encoder jumps ~50 counts between 40 ms
+reads, which tripped the old 0.1 s speed and 80-count wrong-way limits on ordinary jogs.
 """
 import sys, time, json, struct, os, math
 from datetime import datetime, timezone
@@ -23,9 +25,15 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mibnet import Link, frame
 
-GUARD_SPEED, GUARD_WRONG, GUARD_PWM, GUARD_AMPS, GUARD_OUT = 900, 80, 0.30, 20.0, 100
-RC_STEP_MARGIN = 5  # Counts beyond either end of this single step.
-STALL_PWM, STALL_COUNTS, STALL_S = 0.05, 15, 2.5
+GUARD_SPEED, GUARD_WRONG, GUARD_PWM, GUARD_AMPS, GUARD_OUT = 1200, 200, 0.40, 25.0, 100
+SPEED_WINDOW_S = 0.3  # Speed is measured over this span so encoder noise does not read as speed.
+RC_STEP_MARGIN = 80  # Counts beyond either end of this step. RC lurches 12-32 past small lowering steps.
+RELEASE_DRIFT = 60  # Counts a released drive may creep under the chair's load (RC crept 19, 2026-12-02).
+# RC needs ~6.5 % PWM just to break away, so a stall is only declared well above that.
+STALL_PWM, STALL_COUNTS, STALL_S = 0.10, 15, 4.0
+# Firmware reasons that only mean "ended short of the target": the settle window, and the
+# release check finding the stopped count outside the arrival tolerance.
+SHORTFALL_REASONS = ("not within ", "released position outside target tolerance")
 OUT = "/tmp/newchair_moves"
 L = None
 SAMPLE_TIMEOUT = 0.5  # Four SDO reads normally complete within one polling interval.
@@ -152,8 +160,11 @@ def support_sample(st, t0):
         if name != "RC" and row["moving"] is not False:
             raise ReadbackError(f"unexpected motion state for {name}")
     imu = st.get("imu") or {}
-    for key in ("g", "gyro"):
+    # Firmware before 2026-12-02 does not send "a" (accelerometer); check it whenever present.
+    for key in ("g", "gyro", "a"):
         values = imu.get(key)
+        if key == "a" and values is None:
+            continue
         if not isinstance(values, list) or len(values) != 3 or not all(
                 type(v) in (int, float) and math.isfinite(v) for v in values):
             raise ReadbackError(f"missing or invalid IMU {key}")
@@ -200,9 +211,10 @@ def observe_after_stop(address, move_start):
             "zero_tail_s": round(zero_duration, 4)}
 
 
-def rc_step(counts, run_dir):
-    if not 1 <= abs(counts) <= 150:
-        raise ValueError("rc-step requires a signed increment with magnitude 1 to 150 counts")
+def rc_step(counts, run_dir, *, absolute=False, release_current_limit=0, arrival_tolerance=0,
+            on_status=None, max_step=150, fast_panel_feedback=False):
+    if not absolute and not 1 <= abs(counts) <= max_step:
+        raise ValueError(f"rc-step requires a signed increment with magnitude 1 to {max_step} counts")
     st = status()
     indexes = [i for i, row in enumerate(st["legs"]) if row.get("name") == "RC"]
     if len(indexes) != 1 or address_for(st, indexes[0]) != (1, 1):
@@ -212,14 +224,18 @@ def rc_step(counts, run_dir):
                                      delete=False) as output:
         print(f"RC step trace: {output.name}", flush=True)
         try:
-            move(indexes[0], counts, rc_output=output)
+            return move(indexes[0], counts, absolute=absolute, rc_output=output,
+                        release_current_limit=release_current_limit, arrival_tolerance=arrival_tolerance,
+                        on_status=on_status, rc_max_step=max_step,
+                        fast_panel_feedback=fast_panel_feedback)
         except Exception as exc:
             if output.tell() == 0:
                 json.dump({"error": str(exc), "requested_increment": counts}, output)
             raise
 
 
-def move(leg, counts, absolute=False, rc_output=None):
+def move(leg, counts, absolute=False, rc_output=None, release_current_limit=0, arrival_tolerance=0,
+         on_status=None, rc_max_step=150, fast_panel_feedback=False):
     st = status()
     address = address_for(st, leg)
     lg = verify_feedback(st, leg, address)
@@ -237,23 +253,31 @@ def move(leg, counts, absolute=False, rc_output=None):
             raise ReadbackError("RC step requires idle MIB and released e-stop")
         if any(row.get("moving") is not False for row in st["legs"]):
             raise ReadbackError("a leg is moving or its state is unknown")
-        if baseline[1:3] != (0, 0) or baseline[3] & 0x4f != 0x40:
-            raise ReadbackError("RC must start released with zero PWM and current")
+        if baseline[1] or abs(baseline[2]) > release_current_limit or baseline[3] & 0x4f != 0x40:
+            raise ReadbackError("RC must start released with zero PWM and current within release tolerance")
         support_trace.append(support_sample(st, t0))
     if not lo <= p0 <= hi:
         raise ReadbackError(f"start count {p0} outside installed limits [{lo}, {hi}]")
     target = counts if absolute else p0 + counts
     if rc_output is not None and not lo <= target <= hi:
         raise ReadbackError("RC step target outside installed limits")
+    distance = abs(target - p0)
+    if rc_output is not None and not 1 <= distance <= rc_max_step:
+        raise ReadbackError(f"RC target must be 1 to {rc_max_step} counts from actual position")
     step_lo, step_hi = sorted((p0, target))
     want = 1 if target > p0 else -1
     print(f"{lg['name']}: at {p0}, range [{lo}, {hi}], target {target} ({'abs' if absolute else f'{counts:+d}'})")
     trace, tripped, last_status = [], None, 0
-    current_limit = 10.0 if rc_output is not None else GUARD_AMPS
+    current_limit = GUARD_AMPS  # Same limit for RC and the main legs (Alex, 2026-12-02)
     arrival_reported = False
+    within_survey_tolerance = False
+    # The MIB ended the move short of the target and released the drive. Not a fault: report it
+    # and let the caller re-plan from the actual count. Overshoot is never "short".
+    stopped_short = False
     released_at = None
     saw_moving = False
     last_result = None
+    monitor_timeout = 20 if rc_output is None else max(20, distance / 25 + 8)
     try:
         r = req(0x0A, bytes([leg, 0 if absolute or rc_output is not None else 1]) +
                 struct.pack("<i", target if rc_output is not None else counts))
@@ -264,11 +288,11 @@ def move(leg, counts, absolute=False, rc_output=None):
                 raise MoveRefused(r)
             print("move refused:", r)
             return
-        while time.monotonic() - t0 < 20:
+        while time.monotonic() - t0 < monitor_timeout:
             pos, pwm, cur, sw = read_address(*address)
             t = time.monotonic() - t0
             trace.append((round(t, 3), pos, pwm, cur, sw))
-            back = [x for x in trace if x[0] <= t - 0.1]
+            back = [x for x in trace if x[0] <= t - SPEED_WINDOW_S]
             speed = (pos - back[-1][1]) / (t - back[-1][0]) if back else 0
             why = None
             if abs(speed) > GUARD_SPEED: why = f"speed {speed:.0f} counts/s"
@@ -291,13 +315,19 @@ def move(leg, counts, absolute=False, rc_output=None):
                 break
             # Only a direct sample taken after the arrival reply can verify release.
             if arrival_reported:
-                if pwm or cur or sw & 0x4f != 0x40:
+                if pwm or abs(cur) > release_current_limit or sw & 0x4f != 0x40:
                     raise ReadbackError("RC still energized after reported move completion")
+                if within_survey_tolerance and abs(pos - target) > arrival_tolerance:
+                    raise ReadbackError("RC moved outside the survey tolerance during release")
+                if stopped_short and abs(pos - last_result["final"]) > RELEASE_DRIFT:
+                    raise ReadbackError("RC moved after stopping short")
                 if released_at is None:
                     released_at = t
             if t - last_status > 0.25:
                 last_status = t
                 st_move = status()
+                if on_status:
+                    on_status(st_move)
                 m = verify_feedback(st_move, leg, address)
                 if rc_output is not None:
                     support_trace.append(support_sample(st_move, t0))
@@ -308,14 +338,25 @@ def move(leg, counts, absolute=False, rc_output=None):
                         break
                     if last_result.get("target") != target:
                         raise ReadbackError("terminal result target differs from commanded RC target")
-                    if last_result["outcome"].lower() != "arrived":
+                    if (arrival_tolerance and last_result.get("reason", "").startswith("not within ")
+                            and abs(last_result["final"] - target) <= arrival_tolerance):
+                        within_survey_tolerance = True
+                    final = last_result.get("final")
+                    if (not within_survey_tolerance and last_result["outcome"].lower() != "arrived"
+                            and last_result.get("reason", "").startswith(SHORTFALL_REASONS)
+                            and type(final) is int and want * (final - p0) >= 0
+                            and want * (target - final) > 0):
+                        stopped_short = True
+                    if (last_result["outcome"].lower() != "arrived" and not within_survey_tolerance
+                            and not stopped_short):
                         raise ReadbackError(f"RC move {last_result['outcome']}: {last_result.get('reason', '')}")
                     if not saw_moving and last_result == lg.get("last_move"):
                         raise ReadbackError("RC terminal result unchanged since before command")
                     if not arrival_reported:
                         arrival_reported = True
                         continue  # Sample directly after the arrival reply.
-                    if released_at is not None and t - released_at >= 1:
+                    release_tail = 0 if fast_panel_feedback and not (within_survey_tolerance or stopped_short) else 1
+                    if released_at is not None and t - released_at >= release_tail:
                         break
             time.sleep(0.03)
         else:
@@ -329,7 +370,7 @@ def move(leg, counts, absolute=False, rc_output=None):
     except KeyboardInterrupt:
         estop(); tripped = "keyboard"; print("  interrupted -> E-STOP sent")
     if rc_output is None:
-        time.sleep(1.0)
+        time.sleep(0.1 if fast_panel_feedback else 1.0)
     m, g1 = {"last_move": last_result}, None
     release_check = None
     observation = None
@@ -351,6 +392,8 @@ def move(leg, counts, absolute=False, rc_output=None):
     if not tripped:
         try:
             st1 = status()
+            if on_status:
+                on_status(st1)
             m = verify_feedback(st1, leg, address)
             if rc_output is not None:
                 support_trace.append(support_sample(st1, t0))
@@ -373,6 +416,10 @@ def move(leg, counts, absolute=False, rc_output=None):
         print(f"  end {ps[-1]} ({ps[-1] - p0:+d} from start, {ps[-1] - target:+d} from target); moved {min(ps)}..{max(ps)}; "
           f"max PWM {max(pwms) * 100 / 32767:.1f} %, max current {max(curs) / 100:.2f} A, max speed {max(sp) if sp else 0:.0f} counts/s")
     print(f"  MIB: {m['last_move']}{'  GUARD: ' + tripped if tripped else ''}")
+    if within_survey_tolerance and not tripped:
+        print(f"  Released within survey tolerance ({arrival_tolerance} counts)")
+    if stopped_short and not tripped:
+        print(f"  Stopped short at {m['last_move'].get('final')} and released; no e-stop")
     name = time.strftime("%H%M%S") + f"_leg{leg}_{'abs' if absolute else 'rel'}{counts:+d}.json"
     record = {"leg": leg, "node_id": address[0], "channel": address[1], "counts": counts,
               "absolute": absolute, "start": p0, "target": target, "range": [lo, hi],
@@ -381,7 +428,9 @@ def move(leg, counts, absolute=False, rc_output=None):
         record.update(started_utc=started_utc, baseline=baseline, support_trace=support_trace,
                       release_first_seen_s=released_at, after_guard=release_check, command_absolute=True,
                       post_stop_observation=observation,
-                      step_margin_counts=RC_STEP_MARGIN, current_limit_a=current_limit)
+                      step_margin_counts=RC_STEP_MARGIN, current_limit_a=current_limit,
+                      within_survey_tolerance=within_survey_tolerance and not tripped,
+                      stopped_short=stopped_short and not tripped)
         json.dump(record, rc_output)
     else:
         os.makedirs(OUT, exist_ok=True)
@@ -389,6 +438,99 @@ def move(leg, counts, absolute=False, rc_output=None):
             json.dump(record, output)
     if tripped:
         raise ReadbackError(tripped)
+    return {**m["last_move"], "peak_current_a": max(curs, default=0) / 100,
+            "within_survey_tolerance": within_survey_tolerance, "stopped_short": stopped_short,
+            "start": p0}
+
+
+GROUP_LEGS = ("ML", "MR", "RC")  # SEAT_COUNTS payload order
+GROUP_STALE_S = 0.5
+
+
+def group_move(target, run_dir=None, on_status=None):
+    """Move ML, MR and RC together (firmware SEAT_COUNTS group move) to absolute counts.
+
+    Each leg's count, PWM and current are read over SDO while the group moves, with the same
+    limits as single-leg moves; any trip sends the panel E-STOP. Returns the final outcome and
+    counts. A group the firmware stopped (a leg ended short) is a result, not a fault.
+    """
+    st = status()
+    legs = {row["name"]: (i, row) for i, row in enumerate(st["legs"]) if row.get("name") in GROUP_LEGS}
+    if set(legs) != set(GROUP_LEGS):
+        raise ReadbackError("missing ML, MR or RC")
+    addresses = {name: address_for(st, i) for name, (i, _) in legs.items()}
+    start = {name: verify_feedback(st, i, addresses[name])["pos"] for name, (i, _) in legs.items()}
+    bounds = {name: (row["min"], row["max"]) for name, (_, row) in legs.items()}
+    want = {name: (target[name] > start[name]) - (target[name] < start[name]) for name in GROUP_LEGS}
+    print(f"Group move {start} -> {target}", flush=True)
+    t0 = time.monotonic()
+    trace, tripped, outcome = [], None, None
+    r = req(0x10, struct.pack("<iii", *(target[name] for name in GROUP_LEGS)))
+    if r != "OK":
+        raise MoveRefused(r)
+    try:
+        last_status, saw_moving = 0.0, False
+        # The bus drops the odd SDO frame (~1.6/s on the TWAI driver). A missed read reuses the
+        # leg's last good sample; only feedback older than GROUP_STALE_S trips the guard.
+        last_good = {name: (0.0, (start[name], 0, 0, 0)) for name in GROUP_LEGS}
+        while time.monotonic() - t0 < 45:
+            t = time.monotonic() - t0
+            row = {"t": round(t, 3)}
+            for name in GROUP_LEGS:
+                try:
+                    last_good[name] = (t, read_address(*addresses[name]))
+                except ReadbackError:
+                    row.setdefault("missed", []).append(name)
+                    if t - last_good[name][0] > GROUP_STALE_S:
+                        tripped = f"{name} feedback stale for {t - last_good[name][0]:.2f} s"
+                        raise ReadbackError(tripped)
+                pos, pwm, cur, sw = last_good[name][1]
+                row[name] = (pos, pwm, cur, sw)
+                back = [x for x in trace if x["t"] <= t - SPEED_WINDOW_S]
+                speed = (pos - back[-1][name][0]) / (t - back[-1]["t"]) if back else 0
+                lo, hi = bounds[name]
+                if abs(speed) > GUARD_SPEED: tripped = f"{name} speed {speed:.0f} counts/s"
+                elif want[name] * (pos - start[name]) < -GUARD_WRONG: tripped = f"{name} {pos - start[name]:+d} counts the wrong way"
+                elif pwm is not None and abs(pwm) > GUARD_PWM * 32767: tripped = f"{name} PWM {pwm * 100 / 32767:.1f} %"
+                elif cur is not None and abs(cur) / 100 > GUARD_AMPS: tripped = f"{name} current {cur / 100:.1f} A"
+                elif pos < lo - GUARD_OUT or pos > hi + GUARD_OUT: tripped = f"{name} count {pos} outside [{lo}, {hi}]"
+                if tripped:
+                    raise ReadbackError(tripped)
+            trace.append(row)
+            if t - last_status > 0.25:
+                last_status = t
+                st = status()
+                if on_status:
+                    on_status(st)
+                if st.get("estop", {}).get("latched"):
+                    raise ReadbackError("e-stop latched during the group move")
+                outcome = st.get("seat_elevation_outcome")
+                saw_moving |= outcome == "moving"
+                if outcome in ("arrived", "stopped") and (saw_moving or t > 1.0):
+                    break
+            time.sleep(0.02)
+        else:
+            raise ReadbackError("group move monitoring timed out")
+    except Exception as exc:
+        estop()
+        tripped = tripped or str(exc)
+        print(f"  GUARD: {tripped} -> E-STOP sent", flush=True)
+    final = {}
+    try:
+        final = {name: read_address(*addresses[name])[0] for name in GROUP_LEGS}
+    except Exception:
+        pass
+    peaks = {name: max((abs(x[name][2] or 0) for x in trace), default=0) / 100 for name in GROUP_LEGS}
+    print(f"  {outcome or 'no outcome'}: end {final}; peak current {peaks}", flush=True)
+    if run_dir:
+        Path(run_dir).mkdir(parents=True, exist_ok=True)
+        name = os.path.join(run_dir, time.strftime("group-%H%M%S.json"))
+        with open(name, "w") as output:
+            json.dump({"start": start, "target": target, "outcome": outcome, "final": final,
+                       "guard": tripped, "trace": trace}, output)
+    if tripped:
+        raise ReadbackError(tripped)
+    return {"outcome": outcome, "final": final, "start": start, "peak_current_a": peaks}
 
 
 if __name__ == "__main__":

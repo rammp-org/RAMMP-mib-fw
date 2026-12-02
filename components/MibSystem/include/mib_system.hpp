@@ -228,6 +228,10 @@ private:
       std::array<int32_t, 3> *counts = nullptr,
       std::chrono::steady_clock::time_point *oldest = nullptr);
   rammp::SeatState measured_seat_state(bool *valid = nullptr, bool *ready = nullptr);
+  /// Fresh ML, MR, RC counts (seat leg order), without the seat calibration.
+  bool fresh_seat_counts(std::array<int32_t, 3> *counts);
+  /// Start the seat group move to explicit counts (panel SEAT_COUNTS). False with `reason`.
+  bool request_seat_counts(const mib::SeatLegCounts &target, std::string *reason);
   void step_elevation();
   void stop_elevation();
 

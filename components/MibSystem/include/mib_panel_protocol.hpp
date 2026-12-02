@@ -61,6 +61,12 @@
 ///        SDO_VALUE / ERROR [reason].
 ///   0x0F SCAN           [first u8][last u8]       Ask node ids first..last for 0x1000
 ///        (~60 ms per silent id: scan in chunks). Reply SCAN_REPLY.
+///   0x10 SEAT_COUNTS    [ML i32][MR i32][RC i32]  Move ML, MR and RC together to absolute
+///        encoder counts: the seat elevation group move (one trapezoid scaled to each leg's
+///        distance, so all three start and arrive together), without the seat calibration.
+///        For a surveyed table of level poses. Carriages must be uncommissioned. STATUS
+///        seat_elevation_outcome reports moving/arrived/stopped. IDLE with the e-stop clear
+///        only. Reply OK / ERROR [reason].
 ///
 /// MIB -> host
 ///   0x81 OK           [request type u8][value u8]
@@ -87,6 +93,7 @@ inline constexpr uint8_t kLegJog = 0x0C;
 inline constexpr uint8_t kLegCalibrate = 0x0D;
 inline constexpr uint8_t kSdoRead = 0x0E;
 inline constexpr uint8_t kScan = 0x0F;
+inline constexpr uint8_t kSeatCounts = 0x10;
 
 inline constexpr uint8_t kOk = 0x81;
 inline constexpr uint8_t kScanReply = 0x8D;

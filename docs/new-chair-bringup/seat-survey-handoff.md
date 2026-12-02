@@ -1,5 +1,92 @@
 # Snorlax level-height survey handoff · December 1, 2026
 
+## Quick survey panel
+
+The operator accepted the current chassis pose as approximately level for the quick
+survey. Its recorded label is `Center`. The browser panel shows live pitch and roll
+relative to that pose. Its green box is a ±0.5° visual guide.
+
+The `snorlax-jog-800-500` bench image uses position gain 2.0 and an 800 counts/s
+profile cap on ML/MR, and gain 1.5 and a 500 counts/s cap on RC. The panel accepts
+custom jogs up to 400 counts on each axis. Acceleration limits keep short jogs
+below these caps. The original `47a0769` image is in `ota_1`.
+
+**Powered test issue at 21:02 EST:** During an MR −200 jog, feedback showed
+movement in the opposite direction, 100% PWM and 30.12 A at 0.222 s. The
+panel guard sent an e-stop, and the operator confirmed a large physical
+jump. The next logged MR start was 61,287, 515 counts past the last sample
+captured before the stop request. The cause and timing of that additional
+travel remain unresolved. ML, MR, and RC subsequently read zero PWM and
+switch-on disabled. The live panel runs with `--read-only` while powered
+testing is paused.
+[MR guard trace](data/quick-jog-mr-spike.json)
+
+**IMU accelerometer image, December 2, 09:45 EST:** the fused gravity vector (`imu.g`) held
+still through 12 of 25 RC jogs while the gyro kept updating. After two +400 RC jogs it
+read x = −0.82 m/s² at rest; after the reboot it read −0.68 at the same pose. That is about
+0.8° of tilt, larger than the sweep's ±0.5° tolerance. The panel status now also reports the
+accelerometer as `imu.a`. The survey panel and sweep take tilt from the median of nine `a`
+samples and store the baseline as `reference_accel`. The old gravity `Center` row stays for
+reference, so set a new baseline at a pose checked as level. The image is
+`images/snorlax-jog-800-500-accel.bin` (version `47b237e-dirty`, built with
+`MIB_SNORLAX_RC_BENCH=ON`). It booted in `ota_1` and confirmed. **This overwrote the original
+`47a0769` image** at Alex's direction; no copy of that binary existed. Rebuild it from git if
+needed. `snorlax-jog-800-500` remains in `ota_0`. The previous panel files are in
+`quick-seat-update/pre-accel/`.
+
+**Gains, guards and five-point sweep, December 2, ~10:30 EST:** `ota_0` now holds
+`images/snorlax-gains-p3-vi3-accel.bin` (confirmed): position P 3.0 on ML/MR (lead 333 ms),
+2.5 on RC, velocity I 3x (5,103) on all three. The main-leg gains are in the normal build too.
+The firmware release check now accepts a steady current offset within ±0.30 A, instead of
+failing when current returns after reading zero. `ota_1` holds the accel-only image, and
+`snorlax-jog-800-500` was overwritten (copy in `images/`). Host guards in `newchair_leg.py`
+were relaxed at Alex's request: 1,200 counts/s over 0.3 s, 200 counts wrong-way, 40 % PWM,
+25 A on every leg, 30-count RC step margin. A released undershoot is reported, not e-stopped.
+The sweep retries refused moves and reports small moves instead of quitting. It saved
+`Auto ML` 58471, 57871, 57271, 56671 and 56071, all within ±0.5° of the `Center (accel)`
+baseline. Heights are not yet measured.
+
+**8-point table and group moves, December 2, ~12:00 EST:** `ota_1` holds
+`images/snorlax-seat-counts.bin`: the gains and release-check image plus panel command
+`SEAT_COUNTS` (0x10). That command runs the seat-elevation group move to explicit ML/MR/RC
+counts without the seat calibration. Panel table moves send one group move per row. Eileen's
+`16d3ff6` test image is in `ota_0`. The survey was redone into 8 points: `Auto ML` 59700 down
+to 56123, 511 counts apart, all within ±0.3°, with the same `reference_accel` baseline. The
+5-point table is archived as `runs/quick-seat-survey-5pt-1120.json`. The lowest level pose is
+limited by RC: Alex's fully lowered pose (ML 61,111, MR 57,720, RC 12,158) was pitched ~3.2°,
+and RC had only 284 counts left of the ~2,800 needed to level it. The sweep now levels to 70 %
+of its tilt tolerance before saving. A released RC may creep 60 counts.
+
+The automated sweep is in `tools/mib_panel/bench/auto_seat_survey.py`. Run it
+with no arguments for a five-point simulation spaced 600 ML counts apart.
+Once powered testing resumes, use the updated panel and pass
+`--run --start <ML_COUNT> --points 5` from the laptop. Keep the same start and
+spacing to resume an interrupted sweep. The script probes MR and RC, uses the
+measured tilt response to bring both axes within 0.5°, and saves settled poses
+to the panel's table. Measure heights separately at the same frame datum.
+
+Run the panel on the chair's Ethernet host and forward it to the laptop. Close
+the main MIB bridge first so the survey panel can own the service link.
+
+```sh
+ssh -L 8793:127.0.0.1:8793 alex@100.76.151.42 \
+  'cd ~/seat-elevation-testing && python3 tools/mib_panel/bench/legs_jog/legs_jog.py'
+```
+
+Open [the local survey panel](http://127.0.0.1:8793/) with the chair empty and the
+physical e-stop in reach. At a few distinct ML positions, use MR and RC to trim
+roll and pitch, then save each settled pose. Measure vertically from the floor
+to the same named frame point at two or more saved poses. The panel stores the
+samples in `runs/quick-seat-survey.json` and exports a CSV.
+
+The bench height control interpolates the measured height against ML, then
+interpolates MR and RC from the saved support positions. It follows the saved
+poses in bounded jogs over the existing firmware and stops if a leg fails to
+arrive. The endpoint heights bound the range. The production Seat UI and ROS
+command still use the firmware calibration.
+
+## Earlier 30-point survey
+
 **Resume at point 20. First obtain a post-reboot physical pitch and roll reading from Alex while the chair is stationary.** He was asked for both angles and which end/side is low. No answer was recorded before handoff. No move is queued. The new firmware has booted and confirmed, but its RC release verification has not yet been exercised by a powered move on the chair.
 
 ## Deliverable and progress

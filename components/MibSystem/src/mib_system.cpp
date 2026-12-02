@@ -721,6 +721,46 @@ MibSystem::measured_seat(std::array<int32_t, 3> *counts,
   return pose;
 }
 
+bool MibSystem::fresh_seat_counts(std::array<int32_t, 3> *counts) {
+  if (!leg_task_ready_)
+    return false;
+  constexpr auto max_age = mib::config::leg_position_refresh * (mib::config::leg_count + 1);
+  for (size_t i = 0; i < kSeatLegs.size(); ++i) {
+    const auto sample = mib_.actuator(kSeatLegs[i]).fresh_position(max_age);
+    if (!sample)
+      return false;
+    (*counts)[i] = sample->counts;
+  }
+  return true;
+}
+
+bool MibSystem::request_seat_counts(const mib::SeatLegCounts &target, std::string *reason) {
+  auto refuse = [&](const char *why) {
+    if (reason)
+      *reason = why;
+    logger_.warn("Seat counts request refused: {}", why);
+    return false;
+  };
+  if (!seat_motion_allowed())
+    return refuse("seat requires IDLE, clear e-stop and no OTA");
+  // The three-leg group assumes the carriages hold still.
+  if (mib::config::actuator_config(Leg::LEFT_CARRIAGE).commissioned ||
+      mib::config::actuator_config(Leg::RIGHT_CARRIAGE).commissioned)
+    return refuse("carriages must be uncommissioned for a three-leg group move");
+  std::unique_lock lock(leg_command_mutex_, std::try_to_lock);
+  if (!lock || elevation_reserved_ || !legs_idle_for_elevation())
+    return refuse("legs unavailable or busy");
+  std::array<int32_t, 3> from{};
+  if (!fresh_seat_counts(&from))
+    return refuse("needs fresh ML/MR/RC feedback");
+  if (!elevation_profile(from, {target.main_left, target.main_right, target.rear_caster}))
+    return refuse("seat travel exceeds installed limits");
+  elevation_request_ = target;
+  elevation_outcome_ = mib::Actuator::Outcome::MOVING;
+  elevation_reserved_ = true;
+  return true;
+}
+
 rammp::SeatState MibSystem::measured_seat_state(bool *valid, bool *ready) {
   const auto pose = measured_seat();
   if (valid)
@@ -799,7 +839,7 @@ void MibSystem::step_elevation() {
     return;
   std::lock_guard<std::mutex> lock(leg_command_mutex_);
   std::array<int32_t, 3> from{};
-  if (elevation_stopping_ || !seat_motion_allowed() || !measured_seat(&from)) {
+  if (elevation_stopping_ || !seat_motion_allowed() || !fresh_seat_counts(&from)) {
     stop_elevation();
     return;
   }
@@ -821,7 +861,7 @@ void MibSystem::step_elevation() {
         return;
       }
     }
-    const auto plan = measured_seat(&from) ? elevation_profile(from, to) : std::nullopt;
+    const auto plan = fresh_seat_counts(&from) ? elevation_profile(from, to) : std::nullopt;
     if (!plan) {
       stop_elevation();
       return;
