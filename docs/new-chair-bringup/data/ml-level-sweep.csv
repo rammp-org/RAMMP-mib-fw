@@ -18,7 +18,7 @@ point,ml_target_counts,result,ml_settled_counts,mr_settled_counts,rc_settled_cou
 17,58586,pending,,,,,,,,,,,,,
 18,58810,pending,,,,,,,,,,,,,
 19,59034,pending,,,,,,,,,,,,,
-20,59259,pending,,,,,,,,,,,,,
+20,59259,ML arrival timeout; level unverified,,,,,,,,,,,,,195653_leg1_abs+59259.json
 21,59483,pending,,,,,,,,,,,,,
 22,59707,pending,,,,,,,,,,,,,
 23,59931,pending,,,,,,,,,,,,,
