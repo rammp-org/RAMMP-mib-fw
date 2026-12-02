@@ -30,9 +30,9 @@ namespace {
 /// Fixed writers: MibStatus, Diagnostics, Motors, estop-core's EStop and SPDP.
 constexpr size_t kFixedWriters = 5;
 /// Reliable, so stateful, writers: /base/odom, /tf, /base/battery_state, /base/joint_states,
-/// and the ArbitrationServer's /base/control_status and three service replies. In the stateful
-/// and per-participant limits, not the stateless one.
-constexpr size_t kReliableWriters = 8;
+/// /base/imu, and the ArbitrationServer's /base/control_status and three service replies. In
+/// the stateful and per-participant limits, not the stateless one.
+constexpr size_t kReliableWriters = 9;
 /// Reliable readers: the ArbitrationServer's three service requests. In the stateful and
 /// per-participant limits and the reader callbacks, not the stateless one.
 constexpr size_t kReliableReaders = 3;
@@ -398,6 +398,18 @@ bool MibSystem::initialize_pubsub() {
                                                  .reliability = Reliability::RELIABLE});
   if (!joint_state_publisher_->is_valid()) {
     logger_.error("Failed to create the joint state publisher");
+    return false;
+  }
+
+  // RELIABLE, like /base/odom: a ROS 2 subscriber's default QoS is reliable, and a reliable
+  // writer still serves sensor-data (best-effort) readers.
+  imu_publisher_ = std::make_unique<espp::Publisher<rammp::Imu>>(
+      mib_.rtps_participant(),
+      espp::Publisher<rammp::Imu>::Config{.topic = rammp::kBaseImu.name,
+                                          .type_name = rammp::kBaseImu.type,
+                                          .reliability = Reliability::RELIABLE});
+  if (!imu_publisher_->is_valid()) {
+    logger_.error("Failed to create the IMU publisher");
     return false;
   }
 
@@ -1660,6 +1672,28 @@ void MibSystem::start_imu_task() {
   imu_task_->start();
 }
 
+void MibSystem::publish_imu(const espp::Bno055::Data &data) {
+  // The IMU task starts before Ethernet and RTPS; the publisher exists once this is set.
+  if (!endpoints_ready_.load()) {
+    return;
+  }
+  // The BNO055's own axes (frame kBaseImuFrame); its fusion runs in IMU mode (accelerometer
+  // and gyro, no magnetometer), so yaw is relative to where it started. The datasheet gives no
+  // fusion accuracy as a covariance: all zeros, which sensor_msgs/Imu reads as "not known".
+  rammp::Imu sample{};
+  sample.header = {.stamp = ros_time_now(), .frame_id = rammp::kBaseImuFrame};
+  sample.orientation = {.x = data.orientation.x,
+                        .y = data.orientation.y,
+                        .z = data.orientation.z,
+                        .w = data.orientation.w};
+  sample.angular_velocity = {.x = data.gyro_radps.x, .y = data.gyro_radps.y, .z = data.gyro_radps.z};
+  sample.linear_acceleration = {
+      .x = data.accel_mps2.x, .y = data.accel_mps2.y, .z = data.accel_mps2.z};
+  if (!imu_publisher_->publish(sample)) {
+    logger_.warn("Failed to publish the IMU");
+  }
+}
+
 bool MibSystem::update_imu() {
   // An OTA erases and writes flash for seconds: the bus stalls, the read fails, and the
   // recovery below is the risky part. The MIB reboots after the update anyway.
@@ -1683,8 +1717,13 @@ bool MibSystem::update_imu() {
   }
   imu_reading_ok_.store(ok);
 
-  // Logging shares the publication rate so a failing bus does not flood the console.
   const auto now = std::chrono::steady_clock::now();
+  if (ok && now - imu_last_publish_ >= mib::config::imu_publish_interval) {
+    imu_last_publish_ = now;
+    publish_imu(imu->data());
+  }
+
+  // Logging shares the publication rate so a failing bus does not flood the console.
   if (now - last_imu_log_ < mib::config::publication_task_interval) {
     return ok;
   }
