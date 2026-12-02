@@ -2,7 +2,7 @@
 dependencies:
   idf:
     version: '>=6.0'
-  espp/esp32-p4-eth: '==1.4.3'
+  espp/esp32-p4-eth: '>=1.3'
   # 1.4.0 carries the RTPS fixes the MIB needs against the Jetson's CycloneDDS: the
   # SPDP participant-pool knob, SPDP DATA addressed to ENTITYID_UNKNOWN reaching the SPDP
   # reader, and same-subnet locator selection. 1.4.1 drops the `while (1)` in
@@ -12,11 +12,11 @@ dependencies:
   # before it the server read only the related_sample_identity inline QoS that Fast DDS
   # sends, not Cyclone's {guid, seq} payload header. It also holds a service reply until
   # the client's reply reader has acknowledged the writer, and acts on discovery disposes.
-  espp/rtps: '==1.4.3'
-  espp/cdr: '==1.4.3'
-  espp/logger: '==1.4.3'
-  espp/task: '==1.4.3'
-  espp/timer: '==1.4.3'
+  espp/rtps: '>=1.4.3'
+  espp/cdr: '>=1.3'
+  espp/logger: '>=1.3'
+  espp/task: '>=1.3'
+  espp/timer: '>=1.3'
   # Left to itself the component manager settles on LVGL 9.4.0, whose Kconfig rejects
   # CONFIG_LV_MEM_SIZE_KILOBYTES=0 ("LV_MEM_SIZE >= 2kB is required"); 9.6 builds.
   lvgl/lvgl: '>=9.6.0'
@@ -29,4 +29,4 @@ dependencies:
   # win over EXTRA_COMPONENT_DIRS).
   rammp_rtps_messages:
     override_path: "../external/rammp-rtps/components/rammp_rtps_messages"
-  espp/bno055: '==1.4.3'
+  espp/bno055: '>=1.3.10'
