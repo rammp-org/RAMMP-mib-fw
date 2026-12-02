@@ -29,10 +29,10 @@ using namespace std::chrono_literals;
 namespace {
 /// Fixed writers: MibStatus, Diagnostics, Motors, estop-core's EStop and SPDP.
 constexpr size_t kFixedWriters = 5;
-/// Reliable, so stateful, writers: /base/odom, /tf, /base/battery_state, and the
-/// ArbitrationServer's /base/control_status and three service replies. In the stateful and
-/// per-participant limits, not the stateless one.
-constexpr size_t kReliableWriters = 7;
+/// Reliable, so stateful, writers: /base/odom, /tf, /base/battery_state, /base/joint_states,
+/// and the ArbitrationServer's /base/control_status and three service replies. In the stateful
+/// and per-participant limits, not the stateless one.
+constexpr size_t kReliableWriters = 8;
 /// Reliable readers: the ArbitrationServer's three service requests. In the stateful and
 /// per-participant limits and the reader callbacks, not the stateless one.
 constexpr size_t kReliableReaders = 3;
@@ -381,6 +381,17 @@ bool MibSystem::initialize_pubsub() {
                                                    .reliability = Reliability::RELIABLE});
   if (!battery_publisher_->is_valid()) {
     logger_.error("Failed to create the battery state publisher");
+    return false;
+  }
+
+  // RELIABLE: robot_state_publisher subscribes reliable.
+  joint_state_publisher_ = std::make_unique<espp::Publisher<rammp::JointState>>(
+      mib_.rtps_participant(),
+      espp::Publisher<rammp::JointState>::Config{.topic = rammp::kBaseJointStates.name,
+                                                 .type_name = rammp::kBaseJointStates.type,
+                                                 .reliability = Reliability::RELIABLE});
+  if (!joint_state_publisher_->is_valid()) {
+    logger_.error("Failed to create the joint state publisher");
     return false;
   }
 
@@ -1954,6 +1965,23 @@ void MibSystem::publish_motor_states() {
 }
 
 void MibSystem::publish_odometry() {
+  {
+    std::array<int32_t, 3> counts{};
+    std::chrono::steady_clock::time_point oldest{};
+    const auto seat = measured_seat(&counts, &oldest);
+    const auto now = std::chrono::steady_clock::now();
+    const auto joints =
+        seat ? seat_map()->urdf_joints_at({counts[0], counts[1], counts[2]}) : std::nullopt;
+    const auto joint_states = mib::seat_joint_states(joints, oldest, last_joint_states_, now,
+                                                     std::chrono::system_clock::now());
+    if (joint_states) {
+      if (joint_state_publisher_->publish(*joint_states)) {
+        last_joint_states_ = oldest;
+      } else {
+        logger_.warn("Failed to publish joint states");
+      }
+    }
+  }
   if constexpr (mib::publish_seat_tf) {
     std::chrono::steady_clock::time_point oldest{};
     const auto seat = measured_seat(nullptr, &oldest);

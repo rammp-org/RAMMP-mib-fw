@@ -9,7 +9,7 @@ for mode in default flatbot measured; do
     flatbot) flags+=(-DMIB_ROBOT_FLATBOT) ;;
     measured) flags+=(-DMIB_SEAT_TF) ;;
   esac
-  c++ "${flags[@]}" -Icomponents/MibSystem/include -Icomponents/SeatKinematics/include \
+  c++ "${flags[@]}" -Icomponents/MibSystem/include -Icomponents/SeatKinematics/include -Icomponents/SeatControl/include \
     -Icomponents/MIBConfig/include -Iexternal/rammp-rtps/components/rammp_rtps_messages/include \
     components/MibSystem/test/host/seat_tf.cpp -o "$out/$mode"
   "$out/$mode"

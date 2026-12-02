@@ -51,4 +51,28 @@ int main() {
     invalid.*field = std::numeric_limits<float>::quiet_NaN();
     assert(!convert(invalid));
   }
+
+  // /base/joint_states: every URDF joint, the measured ones from the legs, the encoder stamp,
+  // and only once per new sample.
+  const mib::SeatUrdfJoints urdf{.main_left_arm_rad = -0.2,
+                                 .main_right_arm_rad = -0.21,
+                                 .rear_caster_arm_rad = 0.3,
+                                 .main_left_rod_m = -0.02,
+                                 .main_right_rod_m = -0.021};
+  auto js = mib::seat_joint_states(urdf, oldest, {}, now, wall);
+  assert(js && js->name.size() == 11 && js->position.size() == 11);
+  assert(js->velocity.empty() && js->effort.empty());
+  assert(js->header.stamp.sec == 122 && js->header.stamp.nanosec == 750000000);
+  assert(js->name[0] == "motor_swing_arm_l" && js->position[0] == -0.2);
+  assert(js->name[2] == "rear_caster_swing_arm" && js->position[2] == 0.3);
+  assert(js->name[4] == "motor_elevator_rod_r" && js->position[4] == -0.021);
+  for (size_t i = 5; i < 11; ++i) {
+    assert(js->position[i] == 0.0);
+  }
+  assert(!mib::seat_joint_states(std::nullopt, oldest, {}, now, wall));
+  assert(!mib::seat_joint_states(urdf, oldest, oldest, now, wall));
+  assert(!mib::seat_joint_states(urdf, now + 1ms, {}, now, wall));
+  auto nan_joints = urdf;
+  nan_joints.rear_caster_arm_rad = std::numeric_limits<double>::quiet_NaN();
+  assert(!mib::seat_joint_states(nan_joints, oldest, {}, now, wall));
 }

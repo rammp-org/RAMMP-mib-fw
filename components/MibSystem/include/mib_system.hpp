@@ -381,6 +381,7 @@ private:
   rammp::XYTwist latest_joystick_{};           ///< Most recent joystick sample for diagnostics.
   mutable std::mutex joystick_mutex_;          ///< Protects the latest joystick sample.
   std::chrono::steady_clock::time_point last_seat_tf_{}; ///< Oldest encoder stamp last sent.
+  std::chrono::steady_clock::time_point last_joint_states_{}; ///< Same, for /base/joint_states.
   mib::DiffDriveOdometry odometry_;            ///< Wheel odometry; used only on the odometry task.
   uint8_t status_sequence_{0};                 ///< Sequence number for MIB status samples.
   uint8_t motor_command_sequence_{0};          ///< Sequence number for motor command samples.
@@ -484,4 +485,6 @@ private:
   float battery_logged_percent_{-1.0f}; ///< Charge last logged, -1 = none; leg task only.
   std::unique_ptr<espp::Publisher<rammp::BatteryState>>
       battery_publisher_; ///< /base/battery_state.
+  std::unique_ptr<espp::Publisher<rammp::JointState>>
+      joint_state_publisher_; ///< /base/joint_states, from the measured seat legs.
 };
