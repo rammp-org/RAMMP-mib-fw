@@ -197,8 +197,10 @@ int main() {
                   pose ? pose->pitch_deg : 0.0f, pose ? pose->roll_deg : 0.0f);
     }
     check(counts_ok, "each surveyed height maps to its row's counts (75/120/350)");
-    check(pose_ok, "each row's counts read back its height within 4 mm (RC scatter), level within 0.6 deg");
-    check(snorlax && !snorlax->counts_for(level(300.0f)), "a height past the legs' travel is refused");
+    check(pose_ok,
+          "each row's counts read back its height within 4 mm (RC scatter), level within 0.6 deg");
+    check(snorlax && !snorlax->counts_for(level(300.0f)),
+          "a height past the legs' travel is refused");
   }
 
   check(!map->pose_at({range.min - 1, range.min, range.max}, 0),
