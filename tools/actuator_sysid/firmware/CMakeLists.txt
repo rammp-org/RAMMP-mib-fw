@@ -16,6 +16,8 @@ set(EXTRA_COMPONENT_DIRS
   "${REPO_COMPONENTS}/bsp"
   "${REPO_COMPONENTS}/MIBConfig"
   "${REPO_COMPONENTS}/Arbiter"
+  "${REPO_COMPONENTS}/BatteryGauge"
+  "${REPO_COMPONENTS}/../external/rammp-rtps/components/rammp_rtps_messages"
 )
 
 set(
