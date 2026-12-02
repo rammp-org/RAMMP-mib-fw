@@ -89,6 +89,14 @@ class BenchTest(unittest.TestCase):
         self.assertEqual(self.chair.commands, [])
         self.assertEqual(self.chair.reads, [])
 
+    def test_below_limit_rear_caster_refuses_before_command(self):
+        self.chair.legs[4].update(min=12000, max=24500)
+        with patch.object(guard, "read_address", return_value=(11874, 0, 0, 0x0840)):
+            with self.assertRaisesRegex(guard.ReadbackError, "start count 11874"):
+                guard.move(4, 12000, absolute=True)
+        self.assertEqual(self.chair.commands, [])
+        self.chair.s.sendall.assert_not_called()
+
     def test_move_stops_on_wrong_channel_or_dropout(self):
         self.patch("newchair_leg.time.sleep")
         for failure in ("wrong", "drop"):

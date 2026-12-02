@@ -131,6 +131,8 @@ def move(leg, counts, absolute=False):
     g0 = st.get("imu", {}).get("g")
     lo, hi = lg["min"], lg["max"]
     p0 = read_address(*address)[0]
+    if not lo <= p0 <= hi:
+        raise ReadbackError(f"start count {p0} outside installed limits [{lo}, {hi}]")
     target = counts if absolute else p0 + counts
     want = 1 if target > p0 else -1
     print(f"{lg['name']}: at {p0}, range [{lo}, {hi}], target {target} ({'abs' if absolute else f'{counts:+d}'})")

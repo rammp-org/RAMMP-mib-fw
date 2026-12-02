@@ -1197,6 +1197,17 @@ bool Actuator::tick_locked() {
     if (!still_ours()) {
       return true;
     }
+    // Enabling with an out-of-range hold target can pull toward the clamp edge
+    // before the motion profile starts.
+    const Range limits = installed_limits();
+    if (*start < limits.min || *start > limits.max) {
+      char reason[96];
+      std::snprintf(reason, sizeof(reason), "start count %ld outside installed limits [%ld, %ld]",
+                    static_cast<long>(*start), static_cast<long>(limits.min),
+                    static_cast<long>(limits.max));
+      finish_locked(Outcome::FAILED, reason);
+      return false;
+    }
     if (!enable_locked(*start, ec)) {
       char reason[96];
       if (ec == std::errc::operation_not_permitted) {
