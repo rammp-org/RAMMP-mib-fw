@@ -17,7 +17,7 @@ point,ml_target_counts,result,ml_settled_counts,mr_settled_counts,rc_settled_cou
 16,58362,pending,,,,,,,,,,,,,
 17,58586,pending,,,,,,,,,,,,,
 18,58810,pending,,,,,,,,,,,,,
-19,59034,pending,,,,,,,,,,,,,
+19,59034,partial: ML lift timed out before reaching target,,,,,,,,,,,,,point19-preliminary/201809_leg1_abs+59083.json
 20,59259,partial: ML near target; roll and pitch correction pending,,,,,,,,,,,,,point20-roll-1796173827158663654/settled-2.json
 21,59483,pending,,,,,,,,,,,,,
 22,59707,pending,,,,,,,,,,,,,
