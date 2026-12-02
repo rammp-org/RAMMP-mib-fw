@@ -208,6 +208,7 @@ def move(leg, counts, absolute=False, rc_output=None):
     want = 1 if target > p0 else -1
     print(f"{lg['name']}: at {p0}, range [{lo}, {hi}], target {target} ({'abs' if absolute else f'{counts:+d}'})")
     trace, tripped, last_status = [], None, 0
+    arrival_reported = False
     released_at = None
     saw_moving = False
     last_result = None
@@ -246,6 +247,12 @@ def move(leg, counts, absolute=False, rc_output=None):
                 estop(); tripped = why
                 print(f"  GUARD at {t:.2f} s: {why} -> E-STOP sent")
                 break
+            # Only a direct sample taken after the arrival reply can verify release.
+            if arrival_reported:
+                if pwm or cur or sw & 0x4f != 0x40:
+                    raise ReadbackError("RC still energized after reported move completion")
+                if released_at is None:
+                    released_at = t
             if t - last_status > 0.25:
                 last_status = t
                 st_move = status()
@@ -263,14 +270,11 @@ def move(leg, counts, absolute=False, rc_output=None):
                         raise ReadbackError(f"RC move {last_result['outcome']}: {last_result.get('reason', '')}")
                     if not saw_moving and last_result == lg.get("last_move"):
                         raise ReadbackError("RC terminal result unchanged since before command")
-                    if pwm or cur or sw & 0x4f != 0x40:
-                        raise ReadbackError("RC still energized after reported move completion")
-                    if released_at is None:
-                        released_at = t
-                    elif t - released_at >= 1:
+                    if not arrival_reported:
+                        arrival_reported = True
+                        continue  # Sample directly after the arrival reply.
+                    if released_at is not None and t - released_at >= 1:
                         break
-            if released_at is not None and (pwm or cur or sw & 0x4f != 0x40):
-                raise ReadbackError("RC energized during release observation")
             time.sleep(0.03)
         else:
             raise ReadbackError("move monitoring timed out")

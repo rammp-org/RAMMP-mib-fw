@@ -158,6 +158,30 @@ class BenchTest(unittest.TestCase):
                 guard.rc_step(20, directory)
         self.assertEqual(self.chair.commands, [])
 
+    def test_rc_releases_between_motor_sample_and_arrival_reply(self):
+        initial = self.rc_status()
+        moving = deepcopy(initial)
+        moving["legs"][4].update(moving=True, last_move={"outcome": "moving", "target": 19})
+        finished = deepcopy(initial)
+        finished["legs"][4]["last_move"] = {"outcome": "arrived", "target": 19}
+        # The first terminal STATUS reply arrives just after the last energized SDO sample.
+        snapshots = self.patch("newchair_leg.status")
+        snapshots.side_effect = lambda: (initial if snapshots.call_count <= 2 else
+                                        moving if snapshots.call_count <= 5 else finished)
+        read = self.patch("newchair_leg.read_address")
+        read.side_effect = lambda *args: ((19, 10, 15, 0x27) if 2 <= snapshots.call_count <= 5
+                                          and read.call_count > 1 else
+                                          (-1 if read.call_count == 1 else 19, 0, 0, 0x0840))
+        self.patch("newchair_leg.req").return_value = "OK"
+        self.patch("newchair_leg.time").monotonic.side_effect = count(0.0, 0.025)
+        with tempfile.TemporaryDirectory() as directory:
+            guard.rc_step(20, directory)
+            record = json.loads(next(Path(directory).glob("*.json")).read_text())
+        drive = [row for row in record["trace"] if row[2] != 0]
+        self.assertLess(drive[-1][0], record["release_first_seen_s"])
+        self.assertGreaterEqual(record["trace"][-1][0] - record["release_first_seen_s"], 0.999)
+        self.chair.s.sendall.assert_not_called()
+
     def test_rc_step_latches_stop_on_energized_release(self):
         self.rc_feedback()
         read = self.patch("newchair_leg.read_address")
