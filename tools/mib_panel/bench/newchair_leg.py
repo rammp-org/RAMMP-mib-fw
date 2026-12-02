@@ -2,6 +2,7 @@
 
     newchair_leg.py status
     newchair_leg.py move <leg index> <counts> [abs]      relative by default
+    newchair_leg.py rc-step <positive counts> <run directory>   one traced RC step, max 100 counts
     newchair_leg.py range <leg> <min> <max>
     newchair_leg.py read <leg>                        position, PWM, current, statusword
     newchair_leg.py estop                            latch the panel E-STOP (legs stop within a tick)
@@ -15,11 +16,15 @@ While a leg moves, its count, PWM and current are read over SDO every ~50 ms and
 E-STOP is sent at once if: speed > 900 counts/s, > 80 counts the wrong way, |PWM| > 30 %,
 current > 20 A, or the count leaves the leg's range by > 100. Every move's trace is saved.
 """
-import sys, time, json, struct, os
+import sys, time, json, struct, os, math
+from datetime import datetime, timezone
+from pathlib import Path
+import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mibnet import Link, frame
 
 GUARD_SPEED, GUARD_WRONG, GUARD_PWM, GUARD_AMPS, GUARD_OUT = 900, 80, 0.30, 20.0, 100
+RC_STEP_MARGIN = 5  # Counts beyond either end of this single positive step.
 STALL_PWM, STALL_COUNTS, STALL_S = 0.05, 15, 2.5
 OUT = "/tmp/newchair_moves"
 L = None
@@ -29,6 +34,10 @@ MAX_POS_AGE_MS = 2000  # Includes a full round of idle-leg refreshes.
 
 class ReadbackError(RuntimeError):
     pass
+
+
+class MoveRefused(RuntimeError):
+    """The MIB explicitly rejected the command before movement."""
 
 
 def link():
@@ -124,22 +133,92 @@ def read(leg):
     return read_address(*address_for(status(), leg))
 
 
-def move(leg, counts, absolute=False):
+def support_sample(st, t0):
+    supports = {}
+    for row in st["legs"]:
+        name = row.get("name")
+        if name in ("ML", "MR", "RC"):
+            if name in supports:
+                raise ReadbackError(f"duplicate support {name}")
+            supports[name] = {key: row.get(key) for key in
+                              ("node_id", "channel", "pos", "pos_age_ms", "online", "moving")}
+    if set(supports) != {"ML", "MR", "RC"}:
+        raise ReadbackError("missing support feedback")
+    for name, row in supports.items():
+        age = row["pos_age_ms"]
+        if (row["online"] is not True or type(row["pos"]) != int or type(age) != int
+                or not 0 <= age <= MAX_POS_AGE_MS):
+            raise ReadbackError(f"{name} support feedback stale or invalid")
+        if name != "RC" and row["moving"] is not False:
+            raise ReadbackError(f"unexpected motion state for {name}")
+    imu = st.get("imu") or {}
+    for key in ("g", "gyro"):
+        values = imu.get(key)
+        if not isinstance(values, list) or len(values) != 3 or not all(
+                type(v) in (int, float) and math.isfinite(v) for v in values):
+            raise ReadbackError(f"missing or invalid IMU {key}")
+    return {"t": round(time.monotonic() - t0, 3), "supports": supports, "imu": imu}
+
+
+def rc_step(counts, run_dir):
+    if not 1 <= counts <= 100:
+        raise ValueError("rc-step requires a positive increment of at most 100 counts")
+    st = status()
+    indexes = [i for i, row in enumerate(st["legs"]) if row.get("name") == "RC"]
+    if len(indexes) != 1 or address_for(st, indexes[0]) != (1, 1):
+        raise ReadbackError("expected rear caster on node 1 M2")
+    Path(run_dir).mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=run_dir, prefix="rc-step-", suffix=".json",
+                                     delete=False) as output:
+        print(f"RC step trace: {output.name}", flush=True)
+        try:
+            move(indexes[0], counts, rc_output=output)
+        except Exception as exc:
+            if output.tell() == 0:
+                json.dump({"error": str(exc), "requested_increment": counts}, output)
+            raise
+
+
+def move(leg, counts, absolute=False, rc_output=None):
     st = status()
     address = address_for(st, leg)
     lg = verify_feedback(st, leg, address)
     g0 = st.get("imu", {}).get("g")
     lo, hi = lg["min"], lg["max"]
-    p0 = read_address(*address)[0]
+    t0 = time.monotonic()
+    started_utc = datetime.now(timezone.utc).isoformat()
+    support_trace = []
+    baseline = read_address(*address)
+    p0 = baseline[0]
+    if rc_output is not None:
+        if lg["name"] != "RC" or address != (1, 1) or not lg.get("commissioned") or not lg.get("ready"):
+            raise ReadbackError("RC must be commissioned and ready on node 1 M2")
+        if st.get("state") != "IDLE" or st.get("estop", {}).get("latched") is not False:
+            raise ReadbackError("RC step requires idle MIB and released e-stop")
+        if any(row.get("moving") is not False for row in st["legs"]):
+            raise ReadbackError("a leg is moving or its state is unknown")
+        if baseline[1:3] != (0, 0) or baseline[3] & 0x4f != 0x40:
+            raise ReadbackError("RC must start released with zero PWM and current")
+        support_trace.append(support_sample(st, t0))
     if not lo <= p0 <= hi:
         raise ReadbackError(f"start count {p0} outside installed limits [{lo}, {hi}]")
     target = counts if absolute else p0 + counts
+    if rc_output is not None and target > hi:
+        raise ReadbackError("RC step target outside installed limits")
     want = 1 if target > p0 else -1
     print(f"{lg['name']}: at {p0}, range [{lo}, {hi}], target {target} ({'abs' if absolute else f'{counts:+d}'})")
-    trace, t0, tripped, last_status = [], time.monotonic(), None, 0
+    trace, tripped, last_status = [], None, 0
+    released_at = None
+    saw_moving = False
+    last_result = None
     try:
-        r = req(0x0A, bytes([leg, 0 if absolute else 1]) + struct.pack("<i", counts))
+        r = req(0x0A, bytes([leg, 0 if absolute or rc_output is not None else 1]) +
+                struct.pack("<i", target if rc_output is not None else counts))
         if r != "OK":
+            if rc_output is not None:
+                json.dump({"started_utc": started_utc, "baseline": baseline, "target": target,
+                           "support_trace": support_trace, "refusal": r}, rc_output)
+                raise MoveRefused(r)
             print("move refused:", r)
             return
         while time.monotonic() - t0 < 20:
@@ -150,6 +229,8 @@ def move(leg, counts, absolute=False):
             speed = (pos - back[-1][1]) / (t - back[-1][0]) if back else 0
             why = None
             if abs(speed) > GUARD_SPEED: why = f"speed {speed:.0f} counts/s"
+            elif rc_output is not None and not p0 - RC_STEP_MARGIN <= pos <= target + RC_STEP_MARGIN:
+                why = f"count {pos} outside step [{p0}, {target}] with {RC_STEP_MARGIN}-count margin"
             elif want * (pos - p0) < -GUARD_WRONG: why = f"{pos - p0:+d} counts the wrong way"
             elif pwm is not None and abs(pwm) > GUARD_PWM * 32767: why = f"PWM {pwm * 100 / 32767:.1f} %"
             elif cur is not None and abs(cur) / 100 > GUARD_AMPS: why = f"current {cur / 100:.1f} A"
@@ -167,29 +248,62 @@ def move(leg, counts, absolute=False):
                 break
             if t - last_status > 0.25:
                 last_status = t
-                m = verify_feedback(status(), leg, address)
+                st_move = status()
+                m = verify_feedback(st_move, leg, address)
+                if rc_output is not None:
+                    support_trace.append(support_sample(st_move, t0))
+                    last_result = m["last_move"]
+                    saw_moving |= m["moving"] is True and last_result.get("target") == target
                 if m["moving"] is False and m["last_move"]["outcome"].lower() not in ("moving", "none") and t > 0.5:
-                    break
+                    if rc_output is None:
+                        break
+                    if last_result.get("target") != target:
+                        raise ReadbackError("terminal result target differs from commanded RC target")
+                    if last_result["outcome"].lower() != "arrived":
+                        raise ReadbackError(f"RC move {last_result['outcome']}: {last_result.get('reason', '')}")
+                    if not saw_moving and last_result == lg.get("last_move"):
+                        raise ReadbackError("RC terminal result unchanged since before command")
+                    if pwm or cur or sw & 0x4f != 0x40:
+                        raise ReadbackError("RC still energized after reported move completion")
+                    if released_at is None:
+                        released_at = t
+                    elif t - released_at >= 1:
+                        break
+            if released_at is not None and (pwm or cur or sw & 0x4f != 0x40):
+                raise ReadbackError("RC energized during release observation")
             time.sleep(0.03)
         else:
             raise ReadbackError("move monitoring timed out")
+    except MoveRefused:
+        raise
     except Exception as exc:
         estop()
         tripped = str(exc)
         print(f"  GUARD: {exc} -> E-STOP sent")
     except KeyboardInterrupt:
         estop(); tripped = "keyboard"; print("  interrupted -> E-STOP sent")
-    time.sleep(1.0)
-    m, g1 = {"last_move": None}, None
+    if rc_output is None:
+        time.sleep(1.0)
+    m, g1 = {"last_move": last_result}, None
+    release_check = None
+    if rc_output is not None and tripped:
+        try:
+            release_check = read_address(*address)
+            support_trace.append(support_sample(status(), t0))
+        except Exception as exc:
+            release_check = {"error": str(exc)}
     if not tripped:
         try:
             st1 = status()
             m = verify_feedback(st1, leg, address)
+            if rc_output is not None:
+                support_trace.append(support_sample(st1, t0))
+                if m["moving"] is not False or m["last_move"] != last_result:
+                    raise ReadbackError("RC terminal result changed during release confirmation")
             g1 = st1.get("imu", {}).get("g")
         except Exception as exc:
             estop()
             tripped = str(exc)
-    import math
     if g0 and g1 and math.hypot(*g0) and math.hypot(*g1):
         dg = [b - a for a, b in zip(g0, g1)]
         ang = math.degrees(math.acos(max(-1, min(1, sum(a * b for a, b in zip(g0, g1)) / (math.hypot(*g0) * math.hypot(*g1))))))
@@ -204,10 +318,18 @@ def move(leg, counts, absolute=False):
           f"max PWM {max(pwms) * 100 / 32767:.1f} %, max current {max(curs) / 100:.2f} A, max speed {max(sp) if sp else 0:.0f} counts/s")
     print(f"  MIB: {m['last_move']}{'  GUARD: ' + tripped if tripped else ''}")
     name = time.strftime("%H%M%S") + f"_leg{leg}_{'abs' if absolute else 'rel'}{counts:+d}.json"
-    os.makedirs(OUT, exist_ok=True)
-    with open(os.path.join(OUT, name), "w") as output:
-        json.dump({"leg": leg, "node_id": address[0], "channel": address[1], "counts": counts, "absolute": absolute, "start": p0, "target": target, "range": [lo, hi],
-               "trace": trace, "result": m["last_move"], "guard": tripped, "g0": g0, "g1": g1}, output)
+    record = {"leg": leg, "node_id": address[0], "channel": address[1], "counts": counts,
+              "absolute": absolute, "start": p0, "target": target, "range": [lo, hi],
+              "trace": trace, "result": m["last_move"], "guard": tripped, "g0": g0, "g1": g1}
+    if rc_output is not None:
+        record.update(started_utc=started_utc, baseline=baseline, support_trace=support_trace,
+                      release_first_seen_s=released_at, after_guard=release_check, command_absolute=True,
+                      step_margin_counts=RC_STEP_MARGIN)
+        json.dump(record, rc_output)
+    else:
+        os.makedirs(OUT, exist_ok=True)
+        with open(os.path.join(OUT, name), "w") as output:
+            json.dump(record, output)
     if tripped:
         raise ReadbackError(tripped)
 
@@ -217,6 +339,8 @@ if __name__ == "__main__":
     if cmd == "status":
         st = status(); print(st["state"], "estop", st["estop"]["latched"])
         for i, lg in enumerate(st["legs"]): print(i, json.dumps(lg))
+    elif cmd == "rc-step":
+        rc_step(int(sys.argv[2]), sys.argv[3])
     elif cmd == "read":
         print(read(int(sys.argv[2])))
     elif cmd == "range":

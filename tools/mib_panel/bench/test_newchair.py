@@ -1,6 +1,8 @@
 """Offline protocol and move-guard regression tests."""
 import json
 from pathlib import Path
+from itertools import count
+from copy import deepcopy
 import struct
 import tempfile
 import unittest
@@ -110,6 +112,110 @@ class BenchTest(unittest.TestCase):
                 self.chair.s.sendall.assert_called_once_with(mibnet.frame(0x40, 8, b"\x01"))
                 trace = json.loads(next(Path(tmp).glob("*.json")).read_text())
                 self.assertIn("invalid SDO", trace["guard"])
+
+    def rc_status(self):
+        for row in self.chair.legs:
+            row.update(moving=False, ready=True, commissioned=True, last_move={"outcome": "none", "target": 0})
+        return {"state": "IDLE", "estop": {"latched": False}, "legs": self.chair.legs,
+                "imu": {"g": [-0.97, 9.63, -1.56], "gyro": [0, 0, 0], "cal": [0, 3, 1, 0]}}
+
+    def rc_feedback(self, **result):
+        initial = self.rc_status()
+        final = deepcopy(initial)
+        final["legs"][4]["last_move"] = {"outcome": "arrived", "target": 19, **result}
+        snapshots = self.patch("newchair_leg.status")
+        snapshots.side_effect = lambda: initial if snapshots.call_count <= 2 else final
+
+    def test_rc_step_captures_supports_through_release(self):
+        self.rc_feedback()
+        self.patch("newchair_leg.read_address").return_value = (-1, 0, 0, 0x0840)
+        request = self.patch("newchair_leg.req")
+        request.return_value = "OK"
+        clock = self.patch("newchair_leg.time")
+        clock.monotonic.side_effect = count(0.0, 0.025)
+        with tempfile.TemporaryDirectory() as directory:
+            guard.rc_step(20, directory)
+            record = json.loads(next(Path(directory).glob("*.json")).read_text())
+        request.assert_called_once_with(0x0A, struct.pack("<BBi", 4, 0, 19))
+        self.assertGreaterEqual(record["trace"][-1][0] - record["release_first_seen_s"], 0.999)
+        for sample in record["support_trace"]:
+            self.assertEqual(set(sample["supports"]), {"ML", "MR", "RC"})
+            self.assertEqual(sample["supports"]["RC"]["pos_age_ms"], 10)
+            self.assertEqual(sample["imu"]["g"], [-0.97, 9.63, -1.56])
+        self.assertIsNone(record["guard"])
+        self.chair.s.sendall.assert_not_called()
+
+    def test_rc_step_refuses_missing_imu_or_wrong_motor_before_command(self):
+        st = self.rc_status()
+        self.patch("newchair_leg.status").return_value = st
+        self.patch("newchair_leg.read_address").return_value = (-1, 0, 0, 0x0840)
+        del st["imu"]["g"]
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(guard.ReadbackError, "IMU"):
+                guard.rc_step(20, directory)
+            self.chair.legs[-1]["node_id"] = 10
+            with self.assertRaisesRegex(guard.ReadbackError, "node 1"):
+                guard.rc_step(20, directory)
+        self.assertEqual(self.chair.commands, [])
+
+    def test_rc_step_latches_stop_on_energized_release(self):
+        self.rc_feedback()
+        read = self.patch("newchair_leg.read_address")
+        read.side_effect = lambda *args: (-1, 0, 0, 0x0840 if read.call_count == 1 else 0x27)
+        self.patch("newchair_leg.req").return_value = "OK"
+        self.patch("newchair_leg.time").monotonic.side_effect = count(0.0, 0.025)
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(guard.ReadbackError, "still energized"):
+                guard.rc_step(20, directory)
+            record = json.loads(next(Path(directory).glob("*.json")).read_text())
+        self.assertEqual(record["after_guard"][3], 0x27)
+        self.chair.s.sendall.assert_called_once_with(mibnet.frame(0x40, 8, b"\x01"))
+
+    def test_rc_refusal_preserves_reply_and_fails(self):
+        self.rc_feedback()
+        self.patch("newchair_leg.read_address").return_value = (-1, 0, 0, 0x0840)
+        self.patch("newchair_leg.req").return_value = "ERROR: move refused"
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(guard.MoveRefused):
+                guard.rc_step(20, directory)
+            record = json.loads(next(Path(directory).glob("*.json")).read_text())
+        self.assertIn("move refused", record["refusal"])
+        self.chair.s.sendall.assert_not_called()
+
+    def test_rc_aborts_on_overshoot(self):
+        self.rc_feedback()
+        read = self.patch("newchair_leg.read_address")
+        read.side_effect = lambda *args: (-1 if read.call_count == 1 else 25, 0, 0, 0x0840)
+        self.patch("newchair_leg.req").return_value = "OK"
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(guard.ReadbackError, "outside step"):
+                guard.rc_step(20, directory)
+            record = json.loads(next(Path(directory).glob("*.json")).read_text())
+        self.assertEqual(record["step_margin_counts"], 5)
+        self.chair.s.sendall.assert_called_once()
+
+    def test_rc_rejects_wrong_terminal_target_controller_failure_and_stale_result(self):
+        self.patch("newchair_leg.read_address").return_value = (-1, 0, 0, 0x0840)
+        self.patch("newchair_leg.req").return_value = "OK"
+        clock = self.patch("newchair_leg.time")
+        for outcome, target, initial_outcome, reason in (
+                ("arrived", 20, "none", "target differs"),
+                ("FAILED", 19, "none", "FAILED"),
+                ("arrived", 19, "arrived", "unchanged")):
+            initial = self.rc_status()
+            initial["legs"][4]["last_move"] = {"outcome": initial_outcome, "target": 19}
+            final = deepcopy(initial)
+            final["legs"][4]["last_move"] = {"outcome": outcome, "target": target}
+            clock.monotonic.side_effect = count(0.0, 0.025)
+            self.chair.s.sendall.reset_mock()
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as directory:
+                with patch.object(guard, "status") as status:
+                    status.side_effect = lambda: initial if status.call_count <= 2 else final
+                    with self.assertRaisesRegex(guard.ReadbackError, reason):
+                        guard.rc_step(20, directory)
+                record = json.loads(next(Path(directory).glob("*.json")).read_text())
+                self.assertIn(reason, record["guard"])
+                self.chair.s.sendall.assert_called_once()
 
     def test_paired_move_stops_on_dropout(self):
         self.chair.failure = "drop"

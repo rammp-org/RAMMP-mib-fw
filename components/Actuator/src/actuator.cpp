@@ -339,10 +339,20 @@ bool Actuator::settings_intact_locked(std::error_code &ec) {
   if (ec) {
     return false;
   }
+  // The PID record and the CiA 402 software limits can each constrain the
+  // initial hold target. Check both before accepting a fresh move.
+  const int32_t software_min = client_.read_i32(object(kSoftwareLimit), 1, ec);
+  if (ec) {
+    return false;
+  }
+  const int32_t software_max = client_.read_i32(object(kSoftwareLimit), 2, ec);
+  if (ec) {
+    return false;
+  }
   return gain_to_raw(p) == c.position_p && gain_to_raw(i) == c.position_i &&
          gain_to_raw(d) == c.position_d && max_i == c.position_max_i &&
          deadband == c.position_deadband && read.min == clamp.min && read.max == clamp.max &&
-         window == c.position_window;
+         software_min == clamp.min && software_max == clamp.max && window == c.position_window;
 }
 
 bool Actuator::read_controller_settings(SettingsReadback &readback) {
