@@ -63,3 +63,5 @@ Firmware `0e3e400` installed the operator-selected RC bench range 11,875–24,50
 | [+100 counts](data/rc-step-muh5ealm.json) | 11,876 / 11,976 | Timed out, median 11,963 | Peak 9.7% PWM and 8.72 A. Later released samples were 11,977–11,978 with zero PWM/current. Operator thought it tipped forward. |
 
 On the +100 step the reported gravity vector stayed at (−0.97, 9.62, −1.58) m/s². This observation does not resolve pitch direction. The controller reported failure before the encoder settled. Both tests used the short-move guard, which engaged the panel e-stop on timeout.
+
+The next [+100 step with the slower RC ramp](data/rc-step-_ui8z_yl.json) used firmware `e4ede69` in ota_0. At 25 counts/s, from 11,977 toward 12,077, the move timed out with median 11,998. It peaked at 8.56 A and 8.1% PWM. Thirty follow-up reads spanned 11,997–11,998, with zero PWM, zero current and switch-on disabled. The pre-step and settled gravity vectors were both (−0.95, 9.63, −1.57) m/s². Compare vectors within each run because the MIB restarted between profiles.
