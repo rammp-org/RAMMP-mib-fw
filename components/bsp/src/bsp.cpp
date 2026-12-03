@@ -162,6 +162,7 @@ void MIB::start_heartbeat() {
         };
         std::error_code ec;
         if (twai_ && !twai_->transmit(beat, ec)) {
+          heartbeat_failures_++;
           logger_.warn_rate_limited("CAN heartbeat not sent: {}", ec.message());
         }
         return false; // keep running
@@ -174,6 +175,26 @@ void MIB::start_heartbeat() {
   logger_.info("CAN heartbeat: node {} every {} ms; consumers time out after {} ms",
                mib::config::can_heartbeat_node_id, mib::config::can_heartbeat_period.count(),
                mib::config::can_heartbeat_timeout.count());
+}
+
+MIB::CanHealth MIB::can_health() {
+  CanHealth health{};
+  health.heartbeat_failures = heartbeat_failures_.load();
+  if (!twai_) {
+    return health;
+  }
+  twai_node_status_t status{};
+  twai_node_record_t record{};
+  std::error_code ec;
+  if (!twai_->get_info(status, record, ec)) {
+    return health;
+  }
+  health.up = true;
+  health.state = status.state;
+  health.tx_error_count = status.tx_error_count;
+  health.rx_error_count = status.rx_error_count;
+  health.bus_errors = record.bus_err_num;
+  return health;
 }
 
 std::vector<std::unique_ptr<MIB::Controller>>::iterator MIB::find_controller(uint8_t node_id) {

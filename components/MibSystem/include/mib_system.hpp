@@ -128,6 +128,11 @@ private:
   /// The MIB's state for the panel's status view, as a JSON object.
   std::string status_json();
 
+  /// The health record, as the JSON member "health": reset history, heap, task stacks, the
+  /// task watchdog's settings, RTPS counters and matches, and the CAN node's error state.
+  /// Reads only; safe from any task. See mib_health.hpp.
+  std::string health_json();
+
   /// Emit one telemetry sample on the service link.
   /// \note Runs on the telemetry task.
   void emit_telemetry();

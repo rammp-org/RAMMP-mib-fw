@@ -58,8 +58,10 @@ public:
   /// host -> device, UART only: [baud u32]. Replies OK at the old rate, then switches.
   /// The UART returns to its default rate 3 s after the last byte from the host.
   static constexpr uint8_t kSystemSetBaud = 0x03;
+  static constexpr uint8_t kSystemTasks = 0x04;     ///< host -> device: JSON task report
   static constexpr uint8_t kSystemOk = 0x81;        ///< device -> host: [u8 request type]
   static constexpr uint8_t kSystemInfoReply = 0x82; ///< device -> host: UTF-8 JSON
+  static constexpr uint8_t kSystemTasksReply = 0x84; ///< device -> host: UTF-8 JSON
 
   struct Config {
     std::string product{"RAMMP MIB"};  ///< USB product string and discovery name.
@@ -111,6 +113,10 @@ public:
   /// Extra fields for the system module's info reply, as `"key":value` JSON members.
   void set_info_extra(std::function<std::string()> extra) { info_extra_ = std::move(extra); }
 
+  /// The system module's task report (kSystemTasks): a complete JSON object. Read-only for the
+  /// host, like info. Without one the request gets no reply.
+  void set_task_report(std::function<std::string()> report) { task_report_ = std::move(report); }
+
 private:
   struct Transport {
     std::string name;
@@ -122,6 +128,7 @@ private:
 
   Transport &add_transport(std::string name, reply_fn send, reply_fn send_best_effort);
   void handle_system(const espp::stream_frame::Frame &frame, const reply_fn &reply, bool uart);
+  std::string info_json();
   void set_uart_baud(uint32_t baud);
   void announce();
   bool start_usb();
@@ -146,6 +153,7 @@ private:
   };
   std::vector<Module> modules_;
   std::function<std::string()> info_extra_;
+  std::function<std::string()> task_report_;
   std::unique_ptr<espp::Task> uart_rx_task_;
   std::atomic<uint32_t> emit_count_{0};
   uint32_t uart_default_baud_{115200};      ///< The console rate, from sdkconfig.

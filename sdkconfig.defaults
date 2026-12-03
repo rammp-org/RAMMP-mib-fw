@@ -137,3 +137,11 @@ CONFIG_LWIP_DHCPS_MAX_STATION_NUM=32
 # The default event task runs every Ethernet and IP event handler, espp's among them. It had
 # about 240 bytes of its default 2304 free on the bench (#76); 4096 adds 1792 bytes of headroom.
 CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096
+
+# The health record (components/MibSystem/include/mib_health.hpp): the task list with each
+# task's unused stack needs the trace facility, and its CPU time the run-time counters. They
+# cost one esp_timer read per context switch and 16 bytes per task. The 64-bit counter does
+# not wrap (32 bits of microseconds wrap after 71 minutes).
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+CONFIG_FREERTOS_RUN_TIME_COUNTER_TYPE_U64=y

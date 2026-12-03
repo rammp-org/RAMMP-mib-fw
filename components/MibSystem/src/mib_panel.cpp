@@ -11,8 +11,11 @@
 #include "esp_app_desc.h"
 
 #include "MIBconfig.hpp"
+#include "mib_health.hpp"
 #include "mib_panel_protocol.hpp"
 #include "motor_names.hpp"
+#include "rtps/utils/Diagnostics.hpp"
+#include "sdkconfig.h"
 
 using namespace std::chrono_literals;
 
@@ -109,8 +112,10 @@ void MibSystem::start_service_link() {
         handle_panel_frame(f, reply);
       },
       "MIB control", "Drive, seat, e-stop, motor overrides and tuning");
-  service_->set_info_extra(
-      [this]() { return fmt::format("\"ip\":\"{}\"", mib_.ethernet_ip_string()); });
+  service_->set_info_extra([this]() {
+    return fmt::format("\"ip\":\"{}\",{}", mib_.ethernet_ip_string(), health_json());
+  });
+  service_->set_task_report([]() { return mib::health::tasks_json(); });
   if (!service_->start()) {
     logger_.warn("Control panel link is down; the MIB runs without it");
     return;
@@ -560,6 +565,64 @@ std::string MibSystem::status_json() {
                         d.calibration.accel, d.calibration.mag);
   }
   json += "}";
+  return json;
+}
+
+std::string MibSystem::health_json() {
+#ifdef CONFIG_ESP_TASK_WDT_PANIC
+  constexpr bool kWatchdogPanics = true;
+#else
+  constexpr bool kWatchdogPanics = false;
+#endif
+  std::string json = fmt::format("\"health\":{{{},{},{},\"twdt\":{{\"timeout_s\":{},\"panic\":{}}}",
+                                 mib::health::boot_json(), mib::health::heap_json(),
+                                 mib::health::stack_summary_json(), CONFIG_ESP_TASK_WDT_TIMEOUT_S,
+                                 kWatchdogPanics);
+
+  // espp/rtps 1.4.9 counts two things: reliable samples that arrived out of order, and unsent
+  // samples a full history overwrote. Its facade also tells how many remote endpoints each
+  // topic is matched with: [readers of the wheel's command, writers of its state].
+  const bool rtps_up = endpoints_ready_.load();
+  json += fmt::format(",\"rtps\":{{\"up\":{},\"sfr_unexpected_sn\":{},"
+                      "\"history_overwrite_drops\":{},\"matched\":{{",
+                      rtps_up, rtps::Diagnostics::StatefulReader::sfr_unexpected_sn.load(),
+                      rtps::Diagnostics::Writer::history_overwrite_drops.load());
+  if (rtps_up) {
+    auto &participant = mib_.rtps_participant();
+    for (size_t i = 0; i < rammp::kAxisCount; i++) {
+      json += fmt::format("\"{}\":[{},{}],", rammp::kAxes[i].segment,
+                          participant.matched_readers(rammp::kAxes[i].command.name),
+                          participant.matched_writers(rammp::kAxes[i].state.name));
+    }
+    json += fmt::format("\"odom_readers\":{}", participant.matched_readers(rammp::kBaseOdom.name));
+  }
+  json += "}}";
+
+  const auto can = mib_.can_health();
+  const char *can_state = "down";
+  if (can.up) {
+    switch (can.state) {
+    case TWAI_ERROR_ACTIVE:
+      can_state = "error-active";
+      break;
+    case TWAI_ERROR_WARNING:
+      can_state = "error-warning";
+      break;
+    case TWAI_ERROR_PASSIVE:
+      can_state = "error-passive";
+      break;
+    case TWAI_ERROR_BUS_OFF:
+      can_state = "bus-off";
+      break;
+    default:
+      can_state = "unknown";
+      break;
+    }
+  }
+  json += fmt::format(",\"can\":{{\"state\":\"{}\",\"tx_err\":{},\"rx_err\":{},\"bus_errors\":{},"
+                      "\"heartbeat_failures\":{}}}}}",
+                      can_state, can.tx_error_count, can.rx_error_count, can.bus_errors,
+                      can.heartbeat_failures);
   return json;
 }
 

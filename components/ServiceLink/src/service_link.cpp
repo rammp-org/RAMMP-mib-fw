@@ -535,27 +535,37 @@ void ServiceLink::handle_system(const espp::stream_frame::Frame &f, const reply_
       esp_restart();
     }).detach();
   } else if (f.type == kSystemInfo) {
-    const auto *app = esp_app_get_description();
-    std::string json = fmt::format(
-        "{{\"product\":\"{}\",\"project\":\"{}\",\"version\":\"{}\",\"built\":\"{} {}\","
-        "\"idf\":\"{}\",\"reset_reason\":\"{}\",\"uptime_s\":{},\"usb\":{},\"uart\":{},\"tcp\":{},"
-        "\"partition\":\"{}\","
-        "\"pending_verify\":{}",
-        config_.product, app->project_name, app->version, app->date, app->time, app->idf_ver,
-        reset_reason_name(esp_reset_reason()), esp_timer_get_time() / 1000000,
-        usb_transport_ ? "true" : "false", uart_transport_ ? "true" : "false",
-        tcp_transport_.load() ? "true" : "false", ota_.running_partition_label(),
-        ota_.is_pending_verify() ? "true" : "false");
-    if (info_extra_) {
-      const auto extra = info_extra_();
-      if (!extra.empty())
-        json += "," + extra;
-    }
-    json += "}";
+    const std::string json = info_json();
     reply(espp::stream_frame::build_frame(
         true, kSystemModule, kSystemInfoReply,
         std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(json.data()), json.size())));
+  } else if (f.type == kSystemTasks && task_report_) {
+    const std::string json = task_report_();
+    reply(espp::stream_frame::build_frame(
+        true, kSystemModule, kSystemTasksReply,
+        std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(json.data()), json.size())));
   }
+}
+
+std::string ServiceLink::info_json() {
+  const auto *app = esp_app_get_description();
+  std::string json = fmt::format(
+      "{{\"product\":\"{}\",\"project\":\"{}\",\"version\":\"{}\",\"built\":\"{} {}\","
+      "\"idf\":\"{}\",\"reset_reason\":\"{}\",\"uptime_s\":{},\"usb\":{},\"uart\":{},\"tcp\":{},"
+      "\"partition\":\"{}\","
+      "\"pending_verify\":{}",
+      config_.product, app->project_name, app->version, app->date, app->time, app->idf_ver,
+      reset_reason_name(esp_reset_reason()), esp_timer_get_time() / 1000000,
+      usb_transport_ ? "true" : "false", uart_transport_ ? "true" : "false",
+      tcp_transport_.load() ? "true" : "false", ota_.running_partition_label(),
+      ota_.is_pending_verify() ? "true" : "false");
+  if (info_extra_) {
+    const auto extra = info_extra_();
+    if (!extra.empty())
+      json += "," + extra;
+  }
+  json += "}";
+  return json;
 }
 
 } // namespace mib

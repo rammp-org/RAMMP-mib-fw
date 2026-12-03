@@ -198,6 +198,19 @@ public:
   bool read_sdo(uint8_t node, uint16_t index, uint8_t sub, uint8_t bytes, int32_t &value,
                 std::error_code &ec);
 
+  /// @brief The CAN node's error state and counters, for the health record.
+  struct CanHealth {
+    bool up{false};                 ///< The TWAI node exists and answered.
+    twai_error_state_t state{};     ///< Error active, warning, passive or bus-off.
+    uint16_t tx_error_count{0};     ///< The controller's transmit error counter.
+    uint16_t rx_error_count{0};     ///< The controller's receive error counter.
+    uint32_t bus_errors{0};         ///< Bus errors since the node was last enabled.
+    uint32_t heartbeat_failures{0}; ///< Heartbeats the MIB could not send, since boot.
+  };
+
+  /// @brief Read the CAN node's health. Sends nothing on the bus.
+  CanHealth can_health();
+
   /// @}
 
 private:
@@ -251,6 +264,7 @@ private:
 
   std::unique_ptr<espp::Twai> twai_;
   std::unique_ptr<espp::Timer> heartbeat_timer_;
+  std::atomic<uint32_t> heartbeat_failures_{0};
   std::vector<std::unique_ptr<Controller>> controllers_;
   std::atomic<espp::CanopenClient *> probe_client_{nullptr}; ///< scan_bus()'s, while it runs.
   std::mutex probe_mutex_; ///< One probe client at a time (scan_bus(), read_sdo()).

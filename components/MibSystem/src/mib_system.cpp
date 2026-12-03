@@ -14,9 +14,10 @@
 #include <utility>
 
 #include "MIBconfig.hpp"
-#include "format.hpp"
-#include "motor_names.hpp"
 #include "esp_heap_caps.h"
+#include "format.hpp"
+#include "mib_health.hpp"
+#include "motor_names.hpp"
 #include "sdkconfig.h"
 #include "seat_tf.hpp"
 
@@ -149,6 +150,8 @@ MibSystem::MibSystem()
 
 void MibSystem::start() {
   latch_.start();       // first: it starts latched, so nothing moves until a clear succeeds
+  mib::health::record_boot();
+  logger_.info("Health: {}", mib::health::boot_summary());
   start_service_link(); // before INIT, which waits on the Ethernet link
   state_task_ = std::make_unique<espp::Task>(espp::Task::Config{
       .callback = [this](std::mutex &mutex, std::condition_variable &condition_variable) -> bool {
@@ -178,6 +181,7 @@ void MibSystem::start() {
         publish_diagnostics();
         publish_battery_state();
         log_drive_status();
+        mib::health::tick();
 
         std::unique_lock<std::mutex> lock(mutex);
         condition_variable.wait_for(lock, mib::config::publication_task_interval);
