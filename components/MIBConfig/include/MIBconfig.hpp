@@ -56,6 +56,10 @@ inline constexpr auto service_override_timeout = std::chrono::milliseconds{300};
 /// @brief External controller TwistSetpoints stop the chair this long after the last admitted one.
 inline constexpr auto twist_setpoint_timeout = std::chrono::milliseconds{300};
 
+/// @brief In DRIVE_ENABLED the chair stops this long after the HMI's last XYTwist, unless the
+/// control panel's stick is live. The HMI sends one every 33 ms, so this is nine in a row lost.
+inline constexpr auto joystick_timeout = std::chrono::milliseconds{300};
+
 /// @brief Which external controller may drive the base (docs/arbitration.md). ENFORCED: a
 /// TwistSetpoint drives only with the token its sender was granted through
 /// /base/acquire_control. DISABLED: every setpoint is admitted; ownership is still tracked and
