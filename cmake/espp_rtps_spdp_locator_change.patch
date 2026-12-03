@@ -1,0 +1,163 @@
+--- a/src/discovery/SPDPAgent.cpp
++++ b/src/discovery/SPDPAgent.cpp
+@@ -324,8 +324,107 @@
+     }
+   }
+   return false;
++}
++
++namespace {
++// The locator of `list` a remote participant's traffic is sent to: one on our
++// subnet when it has one, else its first valid one - the choice
++// addProxiesForBuiltInEndpoints() makes for its discovery traffic and the SEDP
++// agent for the user traffic of an endpoint that announces no locator of its
++// own. nullptr when the list holds none.
++const rtps::LocatorIPv4 *
++locatorInUse(const std::array<rtps::LocatorIPv4, rtps::Config::SPDP_MAX_NUM_LOCATORS> &list,
++             const rtps::Ip4AddressBytes &localIp, uint8_t localPrefixLength) {
++  const rtps::LocatorIPv4 *firstValid = nullptr;
++  for (const auto &locator : list) {
++    if (!locator.isValid()) {
++      continue;
++    }
++    if (locator.isSameSubnet(localIp, localPrefixLength)) {
++      return &locator;
++    }
++    if (firstValid == nullptr) {
++      firstValid = &locator;
++    }
++  }
++  return firstValid;
+ }
++
++// Whether the announcement in `data` (the PL_CDR payload parseAnnouncement()
++// reads) shows that the participant `known` has left a unicast locator we
++// send to: it lists UDPv4 locators for its discovery traffic
++// (PID_METATRAFFIC_UNICAST_LOCATOR) or for its user traffic
++// (PID_DEFAULT_UNICAST_LOCATOR), and the one in use (locatorInUse) is not
++// among them. A membership test, not a comparison of lists: a peer on several
++// networks may list its locators in any order, add one or drop one we do not
++// use, and stays as it is; so does one whose announcement carries no UDPv4
++// locator of a kind (there is nothing to move to) or does not parse. The
++// whole parameter list is walked - the parser stops at the GUID of a known
++// participant, which some stacks put before the locators - without copying
++// or allocating anything. Kept out of line so that its frame is gone again
++// before processProxyData() goes on to the removal and the rediscovery, the
++// deepest calls on a receive worker's stack.
++#if defined(_MSC_VER)
++#define RTPS_SPDP_NOINLINE __declspec(noinline)
++#else
++#define RTPS_SPDP_NOINLINE __attribute__((noinline))
++#endif
++RTPS_SPDP_NOINLINE bool announcesOtherLocators(const uint8_t *data, size_t size,
++                                               const rtps::ParticipantProxyData &known,
++                                               const rtps::Ip4AddressBytes &localIp,
++                                               uint8_t localPrefixLength) {
++  struct Use {
++    const rtps::LocatorIPv4 *inUse;
++    bool offered = false; // the announcement lists a UDPv4 locator of this kind
++    bool listed = false;  // ... and the one in use is among them
++  };
++  Use meta{locatorInUse(known.m_metatrafficUnicastLocatorList, localIp, localPrefixLength)};
++  Use user{locatorInUse(known.m_defaultUnicastLocatorList, localIp, localPrefixLength)};
+ 
++  // Byte order and encapsulation header as in parseAnnouncement().
++  const std::endian endianness = (data[0] == rtps::SMElement::SCHEME_PL_CDR_LE[0] &&
++                                  data[1] == rtps::SMElement::SCHEME_PL_CDR_LE[1])
++                                     ? std::endian::little
++                                     : std::endian::big;
++  rtps::CdrReader buffer(rtps::asBytes(data, size), endianness);
++  rtps::skipBytes(buffer, 4);
++  while (buffer.remaining() >= 4) {
++    const auto pid = buffer.read<uint16_t>();
++    const auto length = buffer.read<uint16_t>();
++    if (!pid || !length || buffer.remaining() < *length) {
++      return false;
++    }
++    if (*pid == ParameterId::PID_SENTINEL) {
++      break;
++    }
++    Use *use = *pid == ParameterId::PID_METATRAFFIC_UNICAST_LOCATOR ? &meta
++               : *pid == ParameterId::PID_DEFAULT_UNICAST_LOCATOR   ? &user
++                                                                    : nullptr;
++    if (use == nullptr) {
++      rtps::skipBytes(buffer, *length);
++    } else {
++      // read as ParticipantProxyData::readFromBuffer() reads a locator, so
++      // that what is compared is what a rediscovery would store
++      rtps::FullLengthLocator full;
++      if (!full.readFromBuffer(buffer)) {
++        return false;
++      }
++      if (full.kind == rtps::LocatorKind_t::LOCATOR_KIND_UDPv4) {
++        const rtps::LocatorIPv4 locator(full);
++        use->offered = true;
++        if (use->inUse != nullptr && locator.address == use->inUse->address &&
++            locator.port == use->inUse->port) {
++          use->listed = true;
++        }
++      }
++    }
++    rtps::alignTo4(buffer); // parameters are 4-byte aligned
++  }
++  return (meta.offered && !meta.listed) || (user.offered && !user.listed);
++}
++#undef RTPS_SPDP_NOINLINE
++} // namespace
++
+ void SPDPAgent::processProxyData(const SequenceNumber_t &announcementSn) {
+   if (m_proxyDataBuffer.m_guid.prefix.id == mp_participant->m_guidPrefix.id) {
+     return; // Our own packet
+@@ -338,8 +437,50 @@
+   const Verdict verdict = mp_participant->noteRemoteParticipantAnnouncement(
+       m_proxyDataBuffer.m_guid.prefix, announcementSn);
+   if (verdict == Verdict::Known) {
+-    SPDP_LOG("Not adding this participant");
+-    return; // Already in our list, lease refreshed
++    // Its lease is refreshed. Its locators were read when it was discovered
++    // and never since (the parser stops at the GUID of a known participant):
++    // a peer that keeps its GUID prefix and its SPDP writer but changes
++    // address - a DHCP lease renewed to another address - would keep its
++    // lease alive with every announcement while its discovery and user
++    // traffic went to the address it left, for as long as it announced. When
++    // the announcement no longer lists a locator we send to
++    // (announcesOtherLocators), forget the participant and discover it afresh
++    // from this announcement, as for a restart below. Not within
++    // SPDP_EVICT_MIN_AGE_MS of its discovery (its endpoint discovery may still
++    // be in flight, as for an eviction): that bounds the rediscoveries of a
++    // participant whose announcements alternate between two sets of locators,
++    // or of one whose older announcement arrives late, to one per that time.
++    // The proxy's locator lists and discovery time are written only on this
++    // path, under this agent's mutex (held by handleSPDPPackage), and a
++    // removal elsewhere leaves the pool slot's contents alone, so they can be
++    // read here; if the liveliness sweep removes the participant meanwhile,
++    // the removal below finds nothing and the announcement adds it again.
++    const ParticipantProxyData *known =
++        mp_participant->findRemoteParticipant(m_proxyDataBuffer.m_guid.prefix);
++    if (known == nullptr ||
++        !announcesOtherLocators(m_inputBuffer.data(), m_inputBuffer.size(), *known,
++                                mp_participant->m_localIpAddress,
++                                mp_participant->m_localPrefixLength) ||
++        known->getDiscoveredAgeInMilliseconds() < Config::SPDP_EVICT_MIN_AGE_MS) {
++      SPDP_LOG("Not adding this participant");
++      return; // Already in our list, lease refreshed
++    }
++    const auto &p = m_proxyDataBuffer.m_guid.prefix;
++    const LocatorIPv4 *was =
++        locatorInUse(known->m_metatrafficUnicastLocatorList, mp_participant->m_localIpAddress,
++                     mp_participant->m_localPrefixLength);
++    const Ip4AddressBytes old = was != nullptr ? was->address : Ip4AddressBytes{};
++    logger_.warn("Remote participant {:02x}{:02x}{:02x}{:02x}... no longer announces a unicast "
++                 "locator in use for it (its discovery traffic went to {}.{}.{}.{}): "
++                 "rediscovering it",
++                 p.id[0], p.id[1], p.id[2], p.id[3], old[0], old[1], old[2], old[3]);
++    // Lock order as for a restart: this agent's mutex, then the SEDP agent's
++    // and the participant's inside removeRemoteParticipant.
++    mp_participant->removeRemoteParticipant(p);
++    if (!parseAnnouncement()) {
++      SPDP_LOG("ParticipantProxyData deserialization failed");
++      return;
++    }
+   }
+   if (verdict == Verdict::Restart) {
+     // The peer restarted with the prefix we know it by (see isRestart):
