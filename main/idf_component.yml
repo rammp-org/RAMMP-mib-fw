@@ -14,13 +14,13 @@ dependencies:
   # the client's reply reader has acknowledged the writer, and acts on discovery disposes.
   # 1.4.4 gives each boot its own GUID, so peers stop dropping a restarted MIB's samples.
   #
-  # Pinned to one version, the one on the chair: with '>=' a build takes whatever is newest
-  # that day, and every release from 1.4.4 to 1.4.9 changed discovery. dependencies.lock,
-  # committed, holds every other component where the chair has it. Changing any manifest
-  # makes the component manager solve all of them again and take the newest of each (on
-  # 2026-12-02 that moved base_component and four more to 1.5.0): read the lock's diff
-  # before committing it.
-  espp/rtps: '==1.4.9'
+  # Pinned to one version: with '>=' a build takes whatever is newest that day, and every
+  # release from 1.4.4 to 1.4.9 changed discovery. dependencies.lock, committed, holds every
+  # other component. Changing any manifest makes the component manager solve all of them
+  # again and take the newest of each: read the lock's diff before committing it.
+  # 1.5.0 reads datagrams into buffers it keeps (no 8 KB allocation per datagram) and has
+  # CONFIG_RTPS_RECEIVE_BUFFER_SIZE (sdkconfig.defaults).
+  espp/rtps: '==1.5.0'
   espp/cdr: '>=1.3'
   espp/logger: '>=1.3'
   espp/task: '>=1.3'
