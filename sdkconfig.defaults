@@ -107,6 +107,13 @@ CONFIG_SPIRAM=y
 CONFIG_SPIRAM_SPEED_200M=y
 CONFIG_SPIRAM_XIP_FROM_PSRAM=y
 
+# The rtps_protocol task announces the MIB and, every 6 s, drops the participants whose lease
+# has run out. Dropping one removes its endpoints, re-matches the known ones, sends pre-emptive
+# ACKNACKs and logs: about 3 KB of stack on this build, counted from the frames in the ELF,
+# against the embedded profile's 4096. Both chair wheels overflowed this stack at 4096 when the
+# MIB rebooted (pace-racer-fw f7893af). The health record's task report shows what is left.
+CONFIG_RTPS_SPDP_WRITER_STACKSIZE=8192
+
 # Firmware updates over the service link (Ethernet, UART or WebUSB): two 3 MB OTA slots
 # (partitions.csv) and bootloader rollback. The ESP32-P4-ETH has 32 MB of flash; 16 MB is
 # declared, which is all the table needs. Moving to this table takes one USB flash
