@@ -26,6 +26,10 @@ namespace mib {
 /// - TCP on the MIB's Ethernet (port 5555 by default), one client at a time: the same
 ///   service stream as the PACE RACER's EthLink (atos-drive/main/eth_link.hpp). A browser
 ///   reaches it through tools/mib_panel/eth_bridge.py, which relays a WebSocket to it.
+///   Beside it, UDP port 5556 answers "MIB?" with the info JSON and "MIB?tasks" with the task
+///   report, one datagram back to the asker: a host can watch the MIB's health without taking
+///   the one TCP client's place. Modelled on EthLink's "PACE?" responder; the query differs so
+///   that a search for RACERs does not list the MIB.
 /// - WebUSB on the ESP32-P4's USB 2.0 HS port. Chrome offers the landing page (the
 ///   control panel) when it is plugged in. On the ESP32-P4-ETH this port is J3, the
 ///   4-pin header; the board's USB-C is a CH343 USB-UART bridge, not native USB.
@@ -72,6 +76,7 @@ public:
     std::string landing_page_url{""};  ///< WebUSB landing page, without a scheme.
     int uart_telemetry_divider{5};     ///< Emit every Nth sample on the UART.
     uint16_t tcp_port{5555};           ///< TCP service port; 0 disables. See start_tcp().
+    uint16_t udp_query_port{5556};     ///< UDP "MIB?" responder, opened with TCP; 0 disables.
     /// Called (on a service-link worker task) right before an OTA session begins, so the
     /// application can put the plant in a safe state: flash writes stall the cache.
     std::function<void()> before_ota{nullptr};
@@ -136,6 +141,7 @@ private:
   void route_stdout();
   void tee_log(std::span<const uint8_t> bytes);
   void tcp_serve();
+  void answer_udp_query();
   void tcp_send(std::span<const uint8_t> frame);
   void tcp_close_client();
   void uart_send(std::span<const uint8_t> frame);
@@ -165,6 +171,9 @@ private:
   std::atomic<Transport *> tcp_transport_{nullptr};
   bool stdout_routed_{false};
   int tcp_listen_fd_{-1};
+  int udp_query_fd_{-1};
+  int64_t udp_window_start_us_{0}; ///< The second the replies below were sent in.
+  int udp_window_replies_{0};
   std::atomic<int> tcp_client_fd_{-1};
   std::mutex tcp_tx_mutex_;                  ///< One frame at a time onto the socket.
   std::mutex tcp_log_mutex_;                 ///< Guards tcp_log_.
