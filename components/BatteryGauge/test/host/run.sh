@@ -21,6 +21,7 @@ c++ -std=c++20 -Wall -Wextra -Werror -g -fsanitize="$sanitizers" \
   -I "$component/include" \
   -I "$components/MIBConfig/include" \
   -I "$components/Arbiter/include" \
+  -I "$components/DifferentialDrive/include" \
   -I "$components/../external/rammp-rtps/components/rammp_rtps_messages/include" \
   -I "$here/stub" \
   -I "$managed/espp__base_component/include" \

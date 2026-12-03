@@ -11,7 +11,7 @@ DiffDriveOdometry::DiffDriveOdometry(const Config &config)
     , left_sign_(config.invert_left ? -1.0 : 1.0)
     , right_sign_(config.invert_right ? -1.0 : 1.0) {}
 
-void DiffDriveOdometry::update(float left_rad, float right_rad) {
+void DiffDriveOdometry::update(double left_rad, double right_rad) {
   if (!synced_) {
     synced_ = true;
     last_left_rad_ = left_rad;
@@ -19,9 +19,8 @@ void DiffDriveOdometry::update(float left_rad, float right_rad) {
     return;
   }
 
-  // Difference in double: a large multiturn float angle would lose a small step.
-  const double left_m = (double(left_rad) - last_left_rad_) * left_sign_ * wheel_radius_m_;
-  const double right_m = (double(right_rad) - last_right_rad_) * right_sign_ * wheel_radius_m_;
+  const double left_m = (left_rad - last_left_rad_) * left_sign_ * wheel_radius_m_;
+  const double right_m = (right_rad - last_right_rad_) * right_sign_ * wheel_radius_m_;
   last_left_rad_ = left_rad;
   last_right_rad_ = right_rad;
 

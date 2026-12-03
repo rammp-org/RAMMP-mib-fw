@@ -41,8 +41,9 @@ public:
   /// @param left_rad Left motor shaft angle, multiturn, counter-clockwise positive.
   /// @param right_rad Right motor shaft angle, multiturn, counter-clockwise positive.
   /// @note The first call after construction or resync() only records the
-  ///       angles; the pose moves from the second call on.
-  void update(float left_rad, float right_rad);
+  ///       angles; the pose moves from the second call on. Double, so a filtered
+  ///       angle many turns from boot keeps its small steps.
+  void update(double left_rad, double right_rad);
 
   /// @brief Forget the recorded wheel angles, keeping the pose.
   /// @note Call when a wheel's angle restarts, such as its controller
@@ -66,8 +67,8 @@ private:
   double right_sign_;
   Pose pose_{};
   bool synced_{false};
-  float last_left_rad_{0.0f};
-  float last_right_rad_{0.0f};
+  double last_left_rad_{0.0};
+  double last_right_rad_{0.0};
 };
 
 } // namespace mib

@@ -39,6 +39,9 @@ jobs:
     - name: BatteryGauge host checks
       run: components/BatteryGauge/test/host/run.sh
 
+    - name: DifferentialDrive host checks
+      run: components/DifferentialDrive/test/host/run.sh
+
     - name: Build SeatKinematics example
       uses: espressif/esp-idf-ci-action@v1
       with:

@@ -11,6 +11,7 @@
 #include "messages/battery_message.hpp"
 #include "seat_geometry.hpp"
 #include "seat_model.hpp"
+#include "wheel_angle_filter.hpp"
 
 namespace mib::config {
 
@@ -153,6 +154,7 @@ struct DifferentialDriveConfig {
   float wheel_separation_m;
   bool invert_left;
   bool invert_right;
+  int hall_steps_per_rev; ///< Hall states per wheel turn, 6 x pole pairs: a board's position step.
 };
 
 /// Compile-time per robot: idf.py -DMIB_ROBOT=flatbot build. The default is the chair.
@@ -164,6 +166,7 @@ inline constexpr DifferentialDriveConfig differential_drive{
     .wheel_separation_m = 0.7112f,
     .invert_left = false,
     .invert_right = true,
+    .hall_steps_per_rev = 90, // NineBot S, 15 pole pairs
 };
 #else
 inline constexpr DifferentialDriveConfig differential_drive{
@@ -171,6 +174,7 @@ inline constexpr DifferentialDriveConfig differential_drive{
     .wheel_separation_m = 0.6096f,
     .invert_left = false,
     .invert_right = true,
+    .hall_steps_per_rev = 120, // hub20, 20 pole pairs: 3 deg, 9.3 mm at the rim
 };
 #endif
 
@@ -182,6 +186,29 @@ inline constexpr std::array<double, 6> odometry_pose_covariance_diagonal{0.001, 
 /// @brief Diagonal of the published twist covariance: vx, vy, vz, wx, wy, wz.
 inline constexpr std::array<double, 6> odometry_twist_covariance_diagonal{0.001, 0.001, 1e6,
                                                                           1e6,   1e6,   0.03};
+
+/// @brief The wheel angle behind the /base/odom pose. Each drive board reports its angle in
+/// whole hall steps, which made the pose a staircase at walking pace: one step is 4.6 mm of
+/// travel or 0.87 deg of heading on the chair, and at 0.05 m/s most 20 Hz odometry samples
+/// saw no step. Each wheel's angle now advances at the board's reported speed between
+/// reports and is pulled toward the hall angle (mib::WheelAngleFilter); the twist is
+/// unchanged. Tuned in simulation, docs/wheel-odometry/make_figures.py.
+inline constexpr WheelAngleFilter::Config wheel_angle_filter{
+    .step_rad = 2.0f * 3.14159265358979323846f / differential_drive.hall_steps_per_rev,
+    // Within one step: the hall angle's pull, error / time_constant_s. Long enough to
+    // smooth the steps at a crawl, short enough to take out the boards' speed lag.
+    .time_constant_s = 1.5f,
+    // Past one step the pull grows with the square of the excess, so an error the board's
+    // speed lag builds while accelerating stays within a few steps.
+    .far_gain = 4.0f,
+    // MotorState arrives at 50 Hz: half a second without one restarts from the hall angle.
+    .gap_s = 0.5f,
+    // A safety net: further from the hall angle than any lag the boards can build.
+    .reset_error_steps = 20.0f,
+    // The odometry task brings the older wheel up to the newer report's time; a wheel that
+    // has gone quiet stops advancing after this long.
+    .max_extrapolation_s = 0.1f,
+};
 
 /// @brief Trajectory limits for one MIB drive response profile.
 ///
