@@ -24,9 +24,13 @@ inline constexpr auto publication_task_interval = std::chrono::milliseconds{500}
 /// @brief Motor command publication task period.
 inline constexpr auto motor_command_task_interval = std::chrono::milliseconds{50};
 
-/// @brief Wheel odometry update and /odom, /tf publication period. Matches the
-///        20 Hz rate the drive motor controllers report their state at.
-inline constexpr auto odometry_task_interval = std::chrono::milliseconds{50};
+/// @brief Wheel odometry update and /base/odom, /tf publication period: 50 Hz, the rate the
+///        drive boards report their state at (MotorState, motor::kStateHz in pace-racer-fw).
+///        Faster than that would publish the same reports twice over. The task waits this
+///        long after each publication, so the delivered rate is a little under 50 Hz. The
+///        wheel-angle filter runs on each report with the board's own timestamps and does
+///        not depend on this period.
+inline constexpr auto odometry_task_interval = std::chrono::milliseconds{20};
 
 /// @brief Telemetry sample period of the service link (the control panel's plots).
 inline constexpr auto service_telemetry_interval = std::chrono::milliseconds{20};
@@ -192,10 +196,10 @@ inline constexpr std::array<double, 6> odometry_twist_covariance_diagonal{0.001,
 
 /// @brief The wheel angle behind the /base/odom pose. Each drive board reports its angle in
 /// whole hall steps, which made the pose a staircase at walking pace: one step is 4.6 mm of
-/// travel or 0.87 deg of heading on the chair, and at 0.05 m/s most 20 Hz odometry samples
-/// saw no step. Each wheel's angle now advances at the board's reported speed between
-/// reports and is pulled toward the hall angle (mib::WheelAngleFilter); the twist is
-/// unchanged. Tuned in simulation, docs/wheel-odometry/make_figures.py.
+/// travel or 0.87 deg of heading on the chair, and at 0.05 m/s most odometry samples (20 Hz
+/// then, 50 Hz now) saw no step. Each wheel's angle now advances at the board's reported
+/// speed between reports and is pulled toward the hall angle (mib::WheelAngleFilter); the
+/// twist is unchanged. Tuned in simulation, docs/wheel-odometry/make_figures.py.
 inline constexpr WheelAngleFilter::Config wheel_angle_filter{
     .step_rad = 2.0f * 3.14159265358979323846f / differential_drive.hall_steps_per_rev,
     // Within one step: the hall angle's pull, error / time_constant_s. Long enough to

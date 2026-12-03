@@ -485,7 +485,7 @@ private:
   std::atomic<bool> imu_reading_ok_{false}; ///< True if the latest IMU read succeeded.
   int imu_reads_since_publish_{0}; ///< Good reads since the last /base/imu; IMU task only.
   std::unique_ptr<espp::Publisher<rammp::Imu>> imu_publisher_; ///< /base/imu.
-  std::unique_ptr<espp::Task> odometry_task_; ///< Publishes odometry at 20 Hz.
+  std::unique_ptr<espp::Task> odometry_task_; ///< Publishes odometry at 50 Hz.
   std::unique_ptr<espp::Task> leg_task_;      ///< Runs the leg actuators' move engines.
   std::chrono::steady_clock::time_point leg_next_wake_{};    ///< Leg task only.
   std::chrono::steady_clock::time_point leg_last_refresh_{}; ///< Leg task only.
