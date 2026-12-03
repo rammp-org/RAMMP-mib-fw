@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdio>
 #include <fcntl.h>
+#include <string_view>
 #include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
@@ -93,6 +94,8 @@ ServiceLink::~ServiceLink() {
   tcp_close_client();
   if (tcp_listen_fd_ >= 0)
     ::close(tcp_listen_fd_);
+  if (udp_query_fd_ >= 0)
+    ::close(udp_query_fd_);
 }
 
 void ServiceLink::register_module(uint8_t module_id, handler_fn handler, std::string name,
@@ -367,6 +370,18 @@ bool ServiceLink::start_tcp() {
     tcp_listen_fd_ = -1;
     return false;
   }
+  if (config_.udp_query_port != 0) {
+    udp_query_fd_ = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    addr.sin_port = htons(config_.udp_query_port);
+    if (udp_query_fd_ < 0 ||
+        ::bind(udp_query_fd_, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) < 0) {
+      // The service stream does not depend on it: carry on without the query port.
+      logger_.error("UDP query port :{} failed: {}", config_.udp_query_port, errno);
+      if (udp_query_fd_ >= 0)
+        ::close(udp_query_fd_);
+      udp_query_fd_ = -1;
+    }
+  }
   auto &t = add_transport(
       "tcp", [this](std::span<const uint8_t> f) { tcp_send(f); },
       [this](std::span<const uint8_t> f) { tcp_send(f); });
@@ -377,7 +392,9 @@ bool ServiceLink::start_tcp() {
         tcp_serve();
         return false;
       },
-      .task_config = {.name = "svc_tcp", .stack_size_bytes = 4 * 1024, .priority = 3},
+      // Its own name: the dispatcher worker for this transport is "svc_tcp". 8 KB because the
+      // UDP query builds the info JSON here (the workers that build it for INFO have 8 KB).
+      .task_config = {.name = "svc_tcp_io", .stack_size_bytes = 8 * 1024, .priority = 3},
   });
   tcp_task_->start();
   logger_.info("Service stream on tcp :{} (panel over Ethernet: tools/mib_panel/eth_bridge.py)",
@@ -395,8 +412,14 @@ void ServiceLink::tcp_serve() {
     FD_SET(client, &rd);
     maxfd = std::max(maxfd, client);
   }
+  if (udp_query_fd_ >= 0) {
+    FD_SET(udp_query_fd_, &rd);
+    maxfd = std::max(maxfd, udp_query_fd_);
+  }
   timeval tv{.tv_sec = 0, .tv_usec = 20000};
   if (::select(maxfd + 1, &rd, nullptr, nullptr, &tv) > 0) {
+    if (udp_query_fd_ >= 0 && FD_ISSET(udp_query_fd_, &rd))
+      answer_udp_query();
     if (FD_ISSET(tcp_listen_fd_, &rd)) {
       sockaddr_in peer{};
       socklen_t len = sizeof(peer);
@@ -435,6 +458,36 @@ void ServiceLink::tcp_serve() {
   }
   for (const auto &f : logs)
     tcp_send(f);
+}
+
+void ServiceLink::answer_udp_query() {
+  char query[32];
+  sockaddr_in from{};
+  socklen_t len = sizeof(from);
+  const int n = ::recvfrom(udp_query_fd_, query, sizeof(query), MSG_DONTWAIT,
+                           reinterpret_cast<sockaddr *>(&from), &len);
+  if (n <= 0)
+    return;
+  std::string_view text(query, static_cast<size_t>(n));
+  while (!text.empty() && (text.back() == '\n' || text.back() == '\r'))
+    text.remove_suffix(1); // a query typed into nc ends in a newline
+  const bool tasks = text == "MIB?tasks" && task_report_;
+  if (!tasks && text != "MIB?")
+    return; // not ours, a RACER search's "PACE?" for one: no reply
+  // Building a reply reads the heaps and takes the RTPS participant's lock; whoever asks, do
+  // it at most kRepliesPerSecond times a second. The rest go unanswered.
+  constexpr int kRepliesPerSecond = 5;
+  const int64_t now = esp_timer_get_time();
+  if (now - udp_window_start_us_ >= 1000000) {
+    udp_window_start_us_ = now;
+    udp_window_replies_ = 0;
+  }
+  if (udp_window_replies_ >= kRepliesPerSecond)
+    return;
+  udp_window_replies_++;
+  const std::string reply = tasks ? task_report_() : info_json();
+  ::sendto(udp_query_fd_, reply.data(), reply.size(), MSG_DONTWAIT,
+           reinterpret_cast<sockaddr *>(&from), len);
 }
 
 void ServiceLink::tcp_send(std::span<const uint8_t> f) {
@@ -535,27 +588,37 @@ void ServiceLink::handle_system(const espp::stream_frame::Frame &f, const reply_
       esp_restart();
     }).detach();
   } else if (f.type == kSystemInfo) {
-    const auto *app = esp_app_get_description();
-    std::string json = fmt::format(
-        "{{\"product\":\"{}\",\"project\":\"{}\",\"version\":\"{}\",\"built\":\"{} {}\","
-        "\"idf\":\"{}\",\"reset_reason\":\"{}\",\"uptime_s\":{},\"usb\":{},\"uart\":{},\"tcp\":{},"
-        "\"partition\":\"{}\","
-        "\"pending_verify\":{}",
-        config_.product, app->project_name, app->version, app->date, app->time, app->idf_ver,
-        reset_reason_name(esp_reset_reason()), esp_timer_get_time() / 1000000,
-        usb_transport_ ? "true" : "false", uart_transport_ ? "true" : "false",
-        tcp_transport_.load() ? "true" : "false", ota_.running_partition_label(),
-        ota_.is_pending_verify() ? "true" : "false");
-    if (info_extra_) {
-      const auto extra = info_extra_();
-      if (!extra.empty())
-        json += "," + extra;
-    }
-    json += "}";
+    const std::string json = info_json();
     reply(espp::stream_frame::build_frame(
         true, kSystemModule, kSystemInfoReply,
         std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(json.data()), json.size())));
+  } else if (f.type == kSystemTasks && task_report_) {
+    const std::string json = task_report_();
+    reply(espp::stream_frame::build_frame(
+        true, kSystemModule, kSystemTasksReply,
+        std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(json.data()), json.size())));
   }
+}
+
+std::string ServiceLink::info_json() {
+  const auto *app = esp_app_get_description();
+  std::string json = fmt::format(
+      "{{\"product\":\"{}\",\"project\":\"{}\",\"version\":\"{}\",\"built\":\"{} {}\","
+      "\"idf\":\"{}\",\"reset_reason\":\"{}\",\"uptime_s\":{},\"usb\":{},\"uart\":{},\"tcp\":{},"
+      "\"partition\":\"{}\","
+      "\"pending_verify\":{}",
+      config_.product, app->project_name, app->version, app->date, app->time, app->idf_ver,
+      reset_reason_name(esp_reset_reason()), esp_timer_get_time() / 1000000,
+      usb_transport_ ? "true" : "false", uart_transport_ ? "true" : "false",
+      tcp_transport_.load() ? "true" : "false", ota_.running_partition_label(),
+      ota_.is_pending_verify() ? "true" : "false");
+  if (info_extra_) {
+    const auto extra = info_extra_();
+    if (!extra.empty())
+      json += "," + extra;
+  }
+  json += "}";
+  return json;
 }
 
 } // namespace mib

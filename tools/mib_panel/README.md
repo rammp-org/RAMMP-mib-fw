@@ -174,10 +174,29 @@ person on the e-stop.
 ## Protocol
 
 espp `stream_frame` frames on any of the links (TCP :5555, the UART, WebUSB), routed by module: telemetry (3, espp `Telemetry`),
-OTA (0), console log (0x10), system (0x20: reset, info, UART rate), discovery (0xFF) and the MIB
+OTA (0), console log (0x10), system (0x20: reset, info, UART rate, task report), discovery (0xFF) and the MIB
 control module (0x40), documented in
 `components/MibSystem/include/mib_panel_protocol.hpp`. `mib_link.js` mirrors
 the numbers.
+
+### Health record
+
+The system module's info reply (type 0x02) carries a `health` object: boots since power-on
+and how the last four ended, resets by reason, the tasks a task watchdog found un-fed, heap
+(free, minimum, largest block; internal RAM and PSRAM), the task with the least unused stack,
+RTPS counters and matched endpoints, and the CAN node's error state. Type 0x04 replies (0x84)
+with every task: `[name, priority, stack bytes never used, run time in us]`. Reading either
+changes nothing on the MIB.
+
+The TCP port takes one client, and a second one replaces the first. To watch the MIB while
+the panel is connected, ask on UDP :5556 instead: `MIB?` gets the info JSON and `MIB?tasks`
+the task table, one datagram back to the asker, at most five answers a second.
+
+```
+python3 bench/mib_health.py              # one read
+python3 bench/mib_health.py --tasks
+python3 bench/mib_health.py --every 10 >> health.jsonl
+```
 
 ## Files
 

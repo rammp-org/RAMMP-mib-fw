@@ -14,9 +14,11 @@
 #include <utility>
 
 #include "MIBconfig.hpp"
-#include "format.hpp"
-#include "motor_names.hpp"
 #include "esp_heap_caps.h"
+#include "esp_task_wdt.h"
+#include "format.hpp"
+#include "mib_health.hpp"
+#include "motor_names.hpp"
 #include "sdkconfig.h"
 #include "seat_tf.hpp"
 
@@ -149,6 +151,11 @@ MibSystem::MibSystem()
 
 void MibSystem::start() {
   latch_.start();       // first: it starts latched, so nothing moves until a clear succeeds
+  mib::health::record_boot();
+  logger_.info("Health: {}", mib::health::boot_summary());
+#ifdef CONFIG_ESP_TASK_WDT_PANIC
+  watchdog_panics_.store(true); // as configured, until a firmware update turns it off
+#endif
   start_service_link(); // before INIT, which waits on the Ethernet link
   state_task_ = std::make_unique<espp::Task>(espp::Task::Config{
       .callback = [this](std::mutex &mutex, std::condition_variable &condition_variable) -> bool {
@@ -178,6 +185,7 @@ void MibSystem::start() {
         publish_diagnostics();
         publish_battery_state();
         log_drive_status();
+        mib::health::tick();
 
         std::unique_lock<std::mutex> lock(mutex);
         condition_variable.wait_for(lock, mib::config::publication_task_interval);
@@ -221,9 +229,67 @@ void MibSystem::start() {
   });
   odometry_task_->start();
 
+  watch_tasks();
+
   while (true) {
     std::this_thread::sleep_for(2s);
   }
+}
+
+void MibSystem::watch_tasks() {
+  // Each of these finishes a period in about a second at most, whatever the bus or the network
+  // does (the slowest is the motor command task behind a panel reply's 300 ms send timeout).
+  //
+  // Not watched: the leg task. With the leg controllers unpowered in the middle of a group
+  // move, each of its ticks retries a disable on three legs, 8 attempts of 100 ms each, behind
+  // the CAN heartbeat for the same transmit mutex: 4 to 8 s a tick by the timeouts, and not
+  // measured. Add it once that case has been timed on the bench. Nor the IMU task
+  // (re-initialising the sensor takes seconds), telemetry (waits on the panel's socket) or the
+  // service link's workers (a flash erase takes seconds).
+  for (auto *task : {state_task_.get(), publication_task_.get(), motor_command_task_.get(),
+                     odometry_task_.get()}) {
+    // espp::Task learns its handle in the new thread: give a task just started a moment.
+    bool watched = false;
+    for (int attempt = 0; attempt < 50 && !watched; attempt++) {
+      if (espp::Task::get_freertos_handle(*task) != nullptr) {
+        watched = task->start_watchdog();
+        break;
+      }
+      std::this_thread::sleep_for(10ms);
+    }
+    if (watched) {
+      watched_tasks_++;
+    } else {
+      logger_.error("A task could not be subscribed to the task watchdog");
+    }
+  }
+  logger_.info("Task watchdog: {} tasks watched, {} s, {}", watched_tasks_.load(),
+               CONFIG_ESP_TASK_WDT_TIMEOUT_S, watchdog_panics_.load() ? "panics" : "prints only");
+}
+
+void MibSystem::set_watchdog_panic(bool panic) {
+#ifdef CONFIG_ESP_TASK_WDT_PANIC
+  uint32_t idle_cores = 0;
+#ifdef CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0
+  idle_cores |= 1U << 0;
+#endif
+#ifdef CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1
+  idle_cores |= 1U << 1;
+#endif
+  // The timeout and the idle tasks as sdkconfig has them; the subscribed tasks stay.
+  const esp_task_wdt_config_t config = {
+      .timeout_ms = CONFIG_ESP_TASK_WDT_TIMEOUT_S * 1000,
+      .idle_core_mask = idle_cores,
+      .trigger_panic = panic,
+  };
+  if (esp_task_wdt_reconfigure(&config) == ESP_OK) {
+    watchdog_panics_.store(panic);
+  } else {
+    logger_.error("Task watchdog: could not set panic {}", panic ? "on" : "off");
+  }
+#else
+  (void)panic; // the watchdog only prints in this configuration
+#endif
 }
 
 bool MibSystem::initialize_pubsub() {
