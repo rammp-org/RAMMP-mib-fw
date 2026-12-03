@@ -658,14 +658,22 @@ void MibSystem::emit_telemetry() {
     states = motor_states_;
     state_times = motor_state_times_;
   }
-  std::lock_guard<std::mutex> lock(axes_mutex_);
+  // The last command to each board, copied out: emit() below can wait on the panel's socket
+  // for up to its 300 ms send timeout, and the motor command task takes axes_mutex_ for every
+  // command it publishes.
+  std::array<rammp::MotorCommand, rammp::kAxisCount> commands{};
+  {
+    std::lock_guard<std::mutex> lock(axes_mutex_);
+    for (size_t i = 0; i < rammp::kAxisCount; i++) {
+      commands[i] = axes_[i].last_command;
+    }
+  }
   for (size_t i = 0; i < rammp::kAxisCount; i++) {
-    const auto &a = axes_[i];
     const auto &s = states[i];
     const bool online = state_times[i] != std::chrono::steady_clock::time_point{} &&
                         now - state_times[i] < mib::config::motor_state_timeout;
-    v.push_back(a.last_command.velocity);
-    v.push_back(a.last_command.torque);
+    v.push_back(commands[i].velocity);
+    v.push_back(commands[i].torque);
     v.push_back(online ? s.velocity : NAN);
     v.push_back(online ? s.position : NAN);
     v.push_back(online ? s.iq : NAN);
