@@ -186,7 +186,8 @@ and how the last four ended, resets by reason, the tasks a task watchdog found u
 (free, minimum, largest block; internal RAM and PSRAM), the task with the least unused stack,
 RTPS counters and matched endpoints, and the CAN node's error state. Type 0x04 replies (0x84)
 with every task: `[name, priority, stack bytes never used, run time in us]`. Reading either
-changes nothing on the MIB.
+changes nothing on the MIB. `console_dropped`, beside `health`, counts the log bytes the UART
+console had no room for since boot: a log line never waits for the console.
 
 The TCP port takes one client, and a second one replaces the first. To watch the MIB while
 the panel is connected, ask on UDP :5556 instead: `MIB?` gets the info JSON and `MIB?tasks`

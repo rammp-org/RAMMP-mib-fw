@@ -1,5 +1,6 @@
 #include "service_link.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <fcntl.h>
@@ -58,6 +59,9 @@ const char *reset_reason_name(esp_reset_reason_t reason) {
 constexpr char kVfsPath[] = "/dev/mibcon";
 std::function<void(std::span<const uint8_t>)> s_log_tee;
 int s_uart_fd = -1;
+std::atomic<bool> s_uart_has_ring{false};   ///< start_uart() installed the driver's TX ring.
+std::atomic<uint32_t> s_console_dropped{0}; ///< Bytes not yet reported on the console.
+std::atomic<uint32_t> s_console_dropped_total{0};
 
 int vfs_open(const char *, int, int) { return 0; }
 int vfs_close(int) { return 0; }
@@ -68,8 +72,51 @@ int vfs_fstat(int, struct stat *st) {
 }
 ssize_t vfs_write(int, const void *data, size_t size) {
   static thread_local bool in_write = false;
-  if (s_uart_fd >= 0)
-    ::write(s_uart_fd, data, size);
+  if (s_uart_has_ring.load()) {
+    // Never wait for the console. The UART's own write() hands the driver one character at a
+    // time, each a 32-byte item in its 4 KB ring: the ring holds about 128 characters, and a
+    // line written while it is full waits for its whole time on the wire (10 ms for 120
+    // characters at 115200 baud), with whatever mutex the task logging holds (an RTPS send
+    // that failed logs under three). Here a line goes to the driver in whole pieces, so the
+    // ring holds about 4 KB of text, and one that does not fit is dropped from the console
+    // and counted. The TCP and USB copies below do not depend on it.
+    const auto port = static_cast<uart_port_t>(kConsoleUart);
+    const auto *text = static_cast<const char *>(data);
+    // The pieces: the text between newlines, and "\r\n" for each newline, as the UART's
+    // write() sends it. Each piece costs up to kItemOverhead bytes of ring beside its own.
+    constexpr size_t kItemOverhead = 32;
+    size_t pieces = 0;
+    for (size_t i = 0, start = 0; i <= size; i++) {
+      if (i == size || text[i] == '\n') {
+        pieces += (i > start ? 1 : 0) + (i < size ? 1 : 0);
+        start = i + 1;
+      }
+    }
+    size_t room = 0;
+    if (uart_get_tx_buffer_free_size(port, &room) != ESP_OK ||
+        room < size + pieces * (kItemOverhead + 1)) {
+      s_console_dropped += size;
+      s_console_dropped_total += size;
+    } else {
+      if (const uint32_t dropped = s_console_dropped.exchange(0)) {
+        char note[48];
+        const int n = std::snprintf(note, sizeof(note), "[console: %u bytes dropped]\r\n",
+                                    static_cast<unsigned>(dropped));
+        uart_write_bytes(port, note, static_cast<size_t>(n));
+      }
+      for (size_t i = 0, start = 0; i <= size; i++) {
+        if (i == size || text[i] == '\n') {
+          if (i > start)
+            uart_write_bytes(port, text + start, i - start);
+          if (i < size)
+            uart_write_bytes(port, "\r\n", 2);
+          start = i + 1;
+        }
+      }
+    }
+  } else if (s_uart_fd >= 0) {
+    ::write(s_uart_fd, data, size); // no driver ring: the UART's own, blocking write
+  }
   if (in_write || !s_log_tee)
     return static_cast<ssize_t>(size);
   in_write = true;
@@ -288,6 +335,7 @@ bool ServiceLink::start_uart() {
   // Every stdout write now goes through the driver's TX mutex, so a frame written in
   // one uart_write_bytes() call cannot be split by a log line.
   uart_vfs_dev_use_driver(kConsoleUart);
+  s_uart_has_ring = true;
 #if defined(CONFIG_ESP_CONSOLE_UART_BAUDRATE)
   uart_default_baud_ = CONFIG_ESP_CONSOLE_UART_BAUDRATE;
 #endif
@@ -660,12 +708,12 @@ std::string ServiceLink::info_json() {
       "{{\"product\":\"{}\",\"project\":\"{}\",\"version\":\"{}\",\"built\":\"{} {}\","
       "\"idf\":\"{}\",\"reset_reason\":\"{}\",\"uptime_s\":{},\"usb\":{},\"uart\":{},\"tcp\":{},"
       "\"partition\":\"{}\","
-      "\"pending_verify\":{}",
+      "\"pending_verify\":{},\"console_dropped\":{}",
       config_.product, app->project_name, app->version, app->date, app->time, app->idf_ver,
       reset_reason_name(esp_reset_reason()), esp_timer_get_time() / 1000000,
       usb_transport_ ? "true" : "false", uart_transport_ ? "true" : "false",
       tcp_transport_.load() ? "true" : "false", ota_.running_partition_label(),
-      ota_.is_pending_verify() ? "true" : "false");
+      ota_.is_pending_verify() ? "true" : "false", s_console_dropped_total.load());
   if (info_extra_) {
     const auto extra = info_extra_();
     if (!extra.empty())
