@@ -1,6 +1,6 @@
 idf_component_register(
   INCLUDE_DIRS "include"
-  REQUIRES esp_driver_gpio Arbiter BatteryGauge rammp_rtps_messages
+  REQUIRES esp_driver_gpio Arbiter BatteryGauge DifferentialDrive rammp_rtps_messages
 )
 
 # Robot selection (see differential_drive in MIBconfig.hpp). Default: the chair.

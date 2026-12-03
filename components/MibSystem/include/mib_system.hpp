@@ -23,6 +23,7 @@
 #include "seat_leg_map.hpp"
 #include "seat_group_profile.hpp"
 #include "task.hpp"
+#include "wheel_angle_filter.hpp"
 
 /// @brief Top-level MIB application: owns the system state machine and RTPS endpoints.
 ///
@@ -402,6 +403,10 @@ private:
   std::array<rammp::FaultCode, rammp::kAxisCount> motor_fault_{}; ///< As last logged; NONE = none.
   bool drive_state_updated_{false}; ///< A drive report arrived since the last odometry step.
   bool odometry_resync_{false};     ///< A drive wheel's angle restarted; resync odometry.
+  /// Each drive wheel's smoothed angle, advanced on each of its reports; the odometry pose
+  /// integrates these rather than the reported hall angles.
+  mib::WheelAngleFilter left_wheel_angle_;
+  mib::WheelAngleFilter right_wheel_angle_;
   /// drive_boards_ready() as the state task last saw it, to log only its changes.
   bool drive_boards_were_ready_{true};
   /// Inside-wheel torque cap as last sent, to log only its changes (motor command task).

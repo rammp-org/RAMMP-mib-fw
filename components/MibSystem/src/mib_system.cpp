@@ -44,6 +44,21 @@ constexpr size_t kFixedReaders = 9;
 constexpr size_t kSedpEndpoints = 2;
 constexpr size_t kWriters = 2 * rammp::kAxisCount + kFixedWriters;
 constexpr size_t kReaders = rammp::kAxisCount + kFixedReaders;
+/// Why a drive wheel's odometry angle was reset, for the log.
+const char *wheel_reset_reason(mib::WheelAngleFilter::Step step) {
+  switch (step) {
+  case mib::WheelAngleFilter::Step::RESTARTED:
+    return "restarted: the board rebooted";
+  case mib::WheelAngleFilter::Step::GAP:
+    return "reset to the hall angle: a gap in its reports";
+  case mib::WheelAngleFilter::Step::DIVERGED:
+    return "reset to the hall angle: too far from it";
+  case mib::WheelAngleFilter::Step::IGNORED:
+    return "kept: a non-finite report was dropped";
+  default:
+    return nullptr;
+  }
+}
 /// Current time as a ROS 2 stamp, from the system clock: the ROS host's once SNTP has synced
 /// (MIB::init_time_sync()), time since boot (1970) until then.
 rammp::Time ros_time_now() {
@@ -128,7 +143,9 @@ MibSystem::MibSystem()
           .wheel_separation_m = mib::config::differential_drive.wheel_separation_m,
           .invert_left = mib::config::differential_drive.invert_left,
           .invert_right = mib::config::differential_drive.invert_right,
-      }) {}
+      })
+    , left_wheel_angle_(mib::config::wheel_angle_filter)
+    , right_wheel_angle_(mib::config::wheel_angle_filter) {}
 
 void MibSystem::start() {
   latch_.start();       // first: it starts latched, so nothing moves until a clear succeeds
@@ -1046,6 +1063,7 @@ bool MibSystem::handle_drive_command(const rammp::DriveCommand &command) {
 
 void MibSystem::handle_motor_state(size_t index, const rammp::MotorState &state) {
   bool changed = false;
+  auto wheel_step = mib::WheelAngleFilter::Step::TRACKED;
   {
     std::lock_guard<std::mutex> lock(motor_state_mutex_);
     const rammp::MotorState &previous = motor_states_[index];
@@ -1054,10 +1072,13 @@ void MibSystem::handle_motor_state(size_t index, const rammp::MotorState &state)
         first_report || state.state != previous.state || state.fault_code != previous.fault_code;
     const rammp::AxisId id = rammp::kAxes[index].id;
     if (id == rammp::AxisId::DRIVE_LEFT || id == rammp::AxisId::DRIVE_RIGHT) {
-      // A board counts its shaft angle from boot, so a first report or a reboot
-      // (uptime going backwards) restarts the angle. uptime_ms wrapping also looks
-      // like a reboot, which only costs one odometry step.
-      if (first_report || state.uptime_ms < previous.uptime_ms) {
+      auto &wheel = id == rammp::AxisId::DRIVE_LEFT ? left_wheel_angle_ : right_wheel_angle_;
+      wheel_step = wheel.update(state.uptime_ms, state.position, state.velocity);
+      // A board counts its shaft angle from boot, so a first report or a reboot restarts
+      // the angle. A gap or a diverged filter only moves it to the hall angle, which the
+      // odometry integrates as motion.
+      if (wheel_step == mib::WheelAngleFilter::Step::STARTED ||
+          wheel_step == mib::WheelAngleFilter::Step::RESTARTED) {
         odometry_resync_ = true;
       }
       drive_state_updated_ = true;
@@ -1088,6 +1109,10 @@ void MibSystem::handle_motor_state(size_t index, const rammp::MotorState &state)
     } else {
       logger_.warn("{}", line);
     }
+  }
+  // Rare, and the only time the odometry pose can jump.
+  if (const char *reason = wheel_reset_reason(wheel_step)) {
+    logger_.warn("Motor {} odometry angle {}", rammp::kAxes[index].segment, reason);
   }
 }
 
@@ -2055,6 +2080,9 @@ void MibSystem::publish_odometry() {
 
   rammp::MotorState left{};
   rammp::MotorState right{};
+  double left_rad = 0.0;
+  double right_rad = 0.0;
+  std::chrono::steady_clock::time_point measured{};
   {
     std::lock_guard<std::mutex> lock(motor_state_mutex_);
     constexpr auto kLeft = static_cast<size_t>(rammp::AxisId::DRIVE_LEFT);
@@ -2072,9 +2100,15 @@ void MibSystem::publish_odometry() {
       odometry_.resync();
     }
     drive_state_updated_ = false;
+    // Both wheels at the newer report's arrival: the older wheel's angle advances at its
+    // reported speed to meet it. The pose is stamped with that time, not the publish time.
+    measured = std::max(motor_state_times_[kLeft], motor_state_times_[kRight]);
+    using Seconds = std::chrono::duration<double>;
+    left_rad = left_wheel_angle_.angle_at(Seconds(measured - motor_state_times_[kLeft]).count());
+    right_rad = right_wheel_angle_.angle_at(Seconds(measured - motor_state_times_[kRight]).count());
   }
 
-  odometry_.update(left.position, right.position);
+  odometry_.update(left_rad, right_rad);
   const auto &pose = odometry_.pose();
   const auto velocity = odometry_.velocity(left.velocity, right.velocity);
 
@@ -2086,7 +2120,8 @@ void MibSystem::publish_odometry() {
       .w = std::cos(pose.yaw_rad / 2.0),
   };
   const rammp::Header header{
-      .stamp = ros_time_now(),
+      .stamp = mib::encoder_stamp(measured, std::chrono::steady_clock::now(),
+                                  std::chrono::system_clock::now()),
       .frame_id = rammp::kOdomFrame,
   };
 
