@@ -204,6 +204,7 @@ function renderStatus() {
   renderAxesTable(s); renderTuneInForce(s); renderSeatReported(s); renderLegs(s); renderCalibration(s);
   $('drEnable').disabled = !link || !(s.state === 'IDLE' || s.state === 'DRIVE_ENABLED');
   $('drDisable').disabled = !link || !['DRIVE_ENABLED', 'AUTONOMOUS', 'SHARED'].includes(s.state);
+  $('drHmiMute').disabled = !link || s.state !== 'DRIVE_ENABLED'; // TEMPORARY TEST HOOK, to be removed
   $('padHint').textContent = s.state === 'DRIVE_ENABLED' ? 'Hold and drag on the pad. Up is forward, right is a right turn. Let go to stop.' : s.state === 'AUTONOMOUS' ? 'The Jetson is driving. Touch the pad to take control back (drive then needs re-enabling).' : 'Enable drive, then hold and drag on the pad.';
 }
 function renderAxesTable(s) {
@@ -477,6 +478,8 @@ $('atRevert').onclick = async () => {
 
 // ---------------------------------------------------------------- drive tab
 $('drEnable').onclick = async () => { try { await link.drive(true, +$('drProfile').value); toast('Drive enabled', 'ok'); } catch (e) { toast('Enable: ' + e.message, 'err'); } };
+// TEMPORARY TEST HOOK, to be removed
+$('drHmiMute').onclick = async () => { try { await link.hmiMute(3); toast('HMI stick muted for 3 s', 'ok'); } catch (e) { toast('Mute: ' + e.message, 'err'); } };
 $('drDisable').onclick = async () => { padRelease(); try { await link.drive(false, +$('drProfile').value); toast('Drive disabled', 'ok'); } catch (e) { toast('Disable: ' + e.message, 'err'); } };
 $('drProfile').onchange = async () => { if (status && status.state === 'DRIVE_ENABLED') { try { await link.drive(true, +$('drProfile').value); } catch (e) { toast(e.message, 'err'); } } };
 // The MIB's drive profiles (MIBconfig.hpp). The trajectory planner scales the normalized stick

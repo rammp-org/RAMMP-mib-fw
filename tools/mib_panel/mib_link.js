@@ -196,7 +196,7 @@ const SYS = { RESET: 0x01, INFO: 0x02, SET_BAUD: 0x03, OK: 0x81, INFO_REPLY: 0x8
 const SERIAL_FAST_BAUD = 921600;
 const MIBP = {
   OVERRIDE: 0x01, RELEASE: 0x02, TUNING: 0x03, CLEAR_FAULT: 0x04, DRIVE: 0x05, STICK: 0x06,
-  SEAT: 0x07, ESTOP: 0x08, STATUS: 0x09, LEG_MOVE: 0x0A, LEG_RANGE: 0x0B, LEG_JOG: 0x0C, LEG_CALIBRATE: 0x0D, OK: 0x81, STATUS_REPLY: 0x89, ERROR: 0x8F, ALL: 0xFF,
+  SEAT: 0x07, ESTOP: 0x08, STATUS: 0x09, LEG_MOVE: 0x0A, LEG_RANGE: 0x0B, LEG_JOG: 0x0C, LEG_CALIBRATE: 0x0D, HMI_MUTE: 0x11, OK: 0x81, STATUS_REPLY: 0x89, ERROR: 0x8F, ALL: 0xFF,
 };
 const REQ_STATE = { DISARMED: 0, ARMED: 1, SAFE_STOP: 2, ESTOP: 3 };
 const MODE = { COAST: 0, TORQUE: 1, VELOCITY: 2, POSITION: 3, HOLD: 4 };
@@ -386,6 +386,8 @@ class MibLink {
   tune(axis, kp, ki, pll, persist) { return this.mib(MIBP.TUNING, cat(u8(axis, persist ? 1 : 0), f32s(kp, ki, pll))); }
   clearFault(axis) { return this.mib(MIBP.CLEAR_FAULT, u8(axis)); }
   drive(enable, profile) { return this.mib(MIBP.DRIVE, u8(enable ? 1 : 0, profile)); }
+  // TEMPORARY TEST HOOK, to be removed: the MIB discards the HMI's stick for `seconds`.
+  hmiMute(seconds) { return this.mib(MIBP.HMI_MUTE, u8(seconds)); }
   seat(axis, target) { return this.mib(MIBP.SEAT, cat(u8(axis), f32s(target))); }
   // Move one leg actuator (MIBconfig.hpp Leg order) to an absolute encoder count, or by `counts` from where it is.
   legMove(leg, counts, relative = false) { const b = new Uint8Array(4); new DataView(b.buffer).setInt32(0, counts, true); return this.mib(MIBP.LEG_MOVE, cat(u8(leg, relative ? 1 : 0), b)); }

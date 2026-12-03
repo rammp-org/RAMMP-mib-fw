@@ -562,6 +562,10 @@ void MibSystem::handle_push_assist_force(const rammp::HandleForce &force) {
 void MibSystem::handle_joystick_message(const rammp::XYTwist &sample) {
   {
     std::lock_guard<std::mutex> lock(joystick_mutex_);
+    // TEMPORARY TEST HOOK, to be removed: the panel's HMI_MUTE plays a silent HMI stick.
+    if (std::chrono::steady_clock::now() < hmi_mute_until_) {
+      return;
+    }
     latest_joystick_ = sample;
     hmi_stick_until_ = std::chrono::steady_clock::now() + mib::config::joystick_timeout;
   }

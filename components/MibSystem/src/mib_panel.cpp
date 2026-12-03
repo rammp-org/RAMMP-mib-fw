@@ -377,6 +377,23 @@ void MibSystem::handle_panel_frame(const espp::stream_frame::Frame &f,
       reply_error(reply, f.type, why);
     return;
   }
+  case P::kHmiMute: {
+    // TEMPORARY TEST HOOK, to be removed: discard the HMI's stick for a few seconds.
+    if (!need(1))
+      return;
+    if (state_.load() != SystemState::DRIVE_ENABLED) {
+      reply_error(reply, f.type, "drive is not enabled");
+      return;
+    }
+    const auto seconds = std::chrono::seconds{std::clamp<int>(p[0], 1, 5)};
+    {
+      std::lock_guard<std::mutex> lock(joystick_mutex_);
+      hmi_mute_until_ = std::chrono::steady_clock::now() + seconds;
+    }
+    logger_.warn("TEST: discarding the HMI's stick for {} s", seconds.count());
+    reply_ok(reply, f.type);
+    return;
+  }
   case P::kEstop: {
     if (!need(1))
       return;
