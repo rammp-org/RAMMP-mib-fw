@@ -114,6 +114,15 @@ CONFIG_SPIRAM_XIP_FROM_PSRAM=y
 # MIB rebooted (pace-racer-fw f7893af). The health record's task report shows what is left.
 CONFIG_RTPS_SPDP_WRITER_STACKSIZE=8192
 
+# The lease the MIB announces for itself: how long a peer keeps it without hearing an
+# announcement. The MIB announces every 2 s, through the two workers that also run every
+# subscriber callback, so at the profile's 5 s two late announcements make every peer drop the
+# MIB and discover it again, endpoints and all. 20 s is ten announcements (Fast DDS's default
+# is 20 s, Cyclone's 10 s). The cost: a MIB that has really gone is kept 15 s longer by a peer
+# that does not act on its dispose. A rebooted MIB has a new GUID and disposes the old one, so
+# it is not held up by this. It is also the lease assumed for a peer that announces none.
+CONFIG_RTPS_SPDP_DEFAULT_REMOTE_LEASE_DURATION_S=20
+
 # Firmware updates over the service link (Ethernet, UART or WebUSB): two 3 MB OTA slots
 # (partitions.csv) and bootloader rollback. The ESP32-P4-ETH has 32 MB of flash; 16 MB is
 # declared, which is all the table needs. Moving to this table takes one USB flash
