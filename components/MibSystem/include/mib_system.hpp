@@ -155,6 +155,15 @@ private:
   /// \note Runs on a service-link worker task.
   void make_safe_for_ota();
 
+  /// Subscribe the application's periodic tasks to the task watchdog: one that does not finish
+  /// a period within CONFIG_ESP_TASK_WDT_TIMEOUT_S panics the MIB, which resets it. Call once
+  /// INIT is over (INIT waits for the Ethernet link without a limit).
+  void watch_tasks();
+
+  /// Whether an un-fed task panics the MIB (true, the configured behaviour) or is only printed.
+  /// Off while a firmware update is written, so the watchdog cannot end an update.
+  void set_watchdog_panic(bool panic);
+
   /// True while the panel overrides at least one axis.
   bool any_override_active() const;
 
@@ -442,6 +451,8 @@ private:
   std::array<AxisLink, rammp::kAxisCount> axes_{}; ///< Every PACE RACER axis, in table order.
   mutable std::mutex axes_mutex_;                  ///< Protects axes_.
   std::atomic<bool> ota_active_{false};            ///< A firmware update is being written.
+  std::atomic<int> watched_tasks_{0};              ///< Tasks watch_tasks() subscribed.
+  std::atomic<bool> watchdog_panics_{false};       ///< See set_watchdog_panic().
   std::atomic<bool> endpoints_ready_{false};       ///< initialize_pubsub() succeeded.
   uint8_t tuning_req_{0};                          ///< Last MotorTuning::tuning_req_id.
   float panel_stick_x_{0.0f};                      ///< Panel stick, guarded by joystick_mutex_.

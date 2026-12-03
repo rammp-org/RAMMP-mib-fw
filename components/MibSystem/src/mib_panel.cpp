@@ -103,6 +103,7 @@ void MibSystem::start_service_link() {
       .ota_aborted =
           [this]() {
             ota_active_.store(false);
+            set_watchdog_panic(true);
             logger_.info("Firmware update aborted: motors may run again");
           },
   });
@@ -137,6 +138,9 @@ void MibSystem::start_service_link() {
 void MibSystem::make_safe_for_ota() {
   // Flash writes stall the cache for milliseconds at a time: nothing should be moving.
   ota_active_.store(true);
+  // And the erase stalls tasks for seconds. A watchdog reset would end the update, and with it
+  // the way back to another image, so until the update ends an un-fed task is only printed.
+  set_watchdog_panic(false);
   {
     std::lock_guard<std::mutex> lock(axes_mutex_);
     for (auto &axis : axes_)
@@ -569,15 +573,10 @@ std::string MibSystem::status_json() {
 }
 
 std::string MibSystem::health_json() {
-#ifdef CONFIG_ESP_TASK_WDT_PANIC
-  constexpr bool kWatchdogPanics = true;
-#else
-  constexpr bool kWatchdogPanics = false;
-#endif
-  std::string json = fmt::format("\"health\":{{{},{},{},\"twdt\":{{\"timeout_s\":{},\"panic\":{}}}",
-                                 mib::health::boot_json(), mib::health::heap_json(),
-                                 mib::health::stack_summary_json(), CONFIG_ESP_TASK_WDT_TIMEOUT_S,
-                                 kWatchdogPanics);
+  std::string json = fmt::format(
+      "\"health\":{{{},{},{},\"twdt\":{{\"timeout_s\":{},\"panic\":{},\"watched\":{}}}",
+      mib::health::boot_json(), mib::health::heap_json(), mib::health::stack_summary_json(),
+      CONFIG_ESP_TASK_WDT_TIMEOUT_S, watchdog_panics_.load(), watched_tasks_.load());
 
   // espp/rtps 1.4.9 counts two things: reliable samples that arrived out of order, and unsent
   // samples a full history overwrote. Its facade also tells how many remote endpoints each

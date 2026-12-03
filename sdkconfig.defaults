@@ -145,3 +145,11 @@ CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096
 CONFIG_FREERTOS_USE_TRACE_FACILITY=y
 CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 CONFIG_FREERTOS_RUN_TIME_COUNTER_TYPE_U64=y
+
+# Task watchdog: a watched task that does not finish a period in 15 s panics the MIB, which
+# resets it (it only printed to the console before, which nothing reads on the chair). Watched:
+# both idle tasks, and the tasks MibSystem::watch_tasks() subscribes, each of which finishes a
+# period in about a second at most; see watch_tasks() for the ones left out. The health record
+# names the tasks that were not fed.
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=15
