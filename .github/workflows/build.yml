@@ -3,6 +3,11 @@ name: Build
 # TODO: update if you want to allow from forked repositories
 on: [pull_request]
 
+# A new push to a PR cancels that PR's run still in progress, instead of both running.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 env:
   APP_NAME: "RAMMP_MIB"
   IDF_TARGET: 'esp32p4'
@@ -21,12 +26,35 @@ jobs:
       with:
         submodules: recursive
 
+    # The ESP-IDF image already compiles through ccache; this keeps its cache between
+    # runs. The build directory and flags are the same every run, so a hit is the object
+    # a cold build would make. A PR restores its own last cache, else main's (written by
+    # package_main.yml).
+    - name: Compiler cache
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/ccache
+        key: ccache-${{ env.IDF_TARGET }}-${{ env.IDF_VERSION }}-${{ github.run_id }}
+        restore-keys: ccache-${{ env.IDF_TARGET }}-${{ env.IDF_VERSION }}-
+
+    # The component manager's download cache, so the espp components are not fetched again.
+    - name: Component cache
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/idf-components
+        key: idf-components-${{ env.IDF_VERSION }}-${{ hashFiles('dependencies.lock', '**/idf_component.yml') }}
+        restore-keys: idf-components-${{ env.IDF_VERSION }}-
+
     - name: Build main
       uses: espressif/esp-idf-ci-action@v1
       with:
         esp_idf_version: ${{ env.IDF_VERSION }}
         path: "."
         target: ${{ env.IDF_TARGET }}
+        extra_docker_args: >-
+          -v ${{ runner.temp }}/ccache:/ccache -e CCACHE_DIR=/ccache -e CCACHE_MAXSIZE=1G
+          -v ${{ runner.temp }}/idf-components:/idf-components -e IDF_COMPONENT_CACHE_PATH=/idf-components
+        command: ccache --zero-stats && idf.py build && ccache --show-stats
 
     # After the build: the checks compile against the espp headers it fetched into
     # managed_components/.
@@ -48,6 +76,10 @@ jobs:
         esp_idf_version: ${{ env.IDF_VERSION }}
         path: "components/SeatKinematics/example"
         target: ${{ env.IDF_TARGET }}
+        extra_docker_args: >-
+          -v ${{ runner.temp }}/ccache:/ccache -e CCACHE_DIR=/ccache -e CCACHE_MAXSIZE=1G
+          -v ${{ runner.temp }}/idf-components:/idf-components -e IDF_COMPONENT_CACHE_PATH=/idf-components
+        command: ccache --zero-stats && idf.py build && ccache --show-stats
 
     - name: Seat elevation checks
       run: |
@@ -57,6 +89,12 @@ jobs:
         python3 -m unittest discover -s tools/mib_panel/bench -p test_newchair.py
         node --test tools/mib_panel/seat_elevation.test.cjs
 
+  # Its own job so its two builds (PR head and base) run beside the build above.
+  size-delta:
+
+    runs-on: ubuntu-latest
+
+    steps:
     - name: Determine Size Delta
       uses: esp-cpp/esp-idf-size-delta@v1
       with:
