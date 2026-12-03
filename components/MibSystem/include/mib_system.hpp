@@ -335,10 +335,16 @@ private:
   /// \note Runs on the state task during INIT. A missing IMU is logged, not fatal.
   void start_imu_task();
 
-  /// Read the IMU once and periodically log its orientation and calibration.
+  /// Read the IMU once, publish it every mib::config::imu_publish_interval (publish_imu()),
+  /// and periodically log its orientation and calibration.
   /// \note Runs on the IMU task.
   /// \return True if the read succeeded.
   bool update_imu();
+
+  /// Publish one IMU reading on /base/imu (sensor_msgs/Imu, frame rammp::kBaseImuFrame).
+  /// Nothing before the RTPS endpoints exist.
+  /// \note Runs on the IMU task, every mib::config::imu_publish_interval.
+  void publish_imu(const espp::Bno055::Data &data);
 
   /// Publish one Diagnostics sample, one item per RAMMP_DIAG_TABLE row.
   /// Rows the MIB has no reading for are sent with no values.
@@ -456,6 +462,8 @@ private:
   std::chrono::steady_clock::time_point last_imu_log_{};  ///< Last IMU log time; IMU task only.
   std::chrono::steady_clock::time_point imu_next_wake_{}; ///< Next IMU read time; IMU task only.
   std::atomic<bool> imu_reading_ok_{false}; ///< True if the latest IMU read succeeded.
+  int imu_reads_since_publish_{0}; ///< Good reads since the last /base/imu; IMU task only.
+  std::unique_ptr<espp::Publisher<rammp::Imu>> imu_publisher_; ///< /base/imu.
   std::unique_ptr<espp::Task> odometry_task_; ///< Publishes odometry at 20 Hz.
   std::unique_ptr<espp::Task> leg_task_;      ///< Runs the leg actuators' move engines.
   std::chrono::steady_clock::time_point leg_next_wake_{};    ///< Leg task only.
