@@ -155,13 +155,13 @@ ethernet-capable image goes over USB too (`tools/provision.py` in pace-racer-fw)
 
 ## Safety
 
-**Bench mode is on for now:** `estop_watch_hmi = false` in `MIBconfig.hpp`. The e-stop
-latch doesn't watch the HMI as a deadman, and the MIB clears its boot latch by itself,
-so it reaches IDLE with no HMI. The panel's E-STOP button and an HMI's e-stop button
-still latch it, which puts the MIB in ESTOP. After a 3 s hold the MIB asks the latch to
-clear, and keeps asking while a switch is held, so a panel E-STOP is a 3 s stop; drive
-then has to be re-enabled. "Hold to clear" clears it sooner. Set it back to `true` for
-the chair.
+**The e-stop latch watches the HMI as a deadman** (`estop_watch_hmi = true` in
+`MIBconfig.hpp`): an HMI silent for 300 ms latches the e-stop, and the MIB stays in ESTOP
+from boot until an HMI is heard. The panel's E-STOP button and an HMI's e-stop button
+latch it too. After a 3 s hold the MIB asks the latch to clear, and keeps asking while a
+switch is held or the HMI is silent; drive then has to be re-enabled. "Hold to clear"
+clears it sooner. For a bench with no HMI, build with `estop_watch_hmi = false`: nothing
+is watched, and the MIB clears its boot latch by itself.
 
 Panel motor commands are overrides the MIB applies only while it is IDLE with
 the e-stop clear, only for 300 ms after the last one (the panel resends every

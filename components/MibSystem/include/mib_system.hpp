@@ -139,7 +139,8 @@ private:
 
   /// Apply a stick sample (the HMI joystick's or the control panel's) to the state: it drives
   /// in DRIVE_ENABLED, and a touch ends AUTONOMOUS. The target it sets holds only while
-  /// samples keep coming: run_state_step() stops the chair once both sticks have lapsed.
+  /// samples keep coming: run_state_step() stops the chair when the panel's stick lapses,
+  /// and leaves DRIVE_ENABLED for IDLE when the HMI's does.
   void apply_stick(const rammp::XYTwist &sample);
 
   /// The Arbiter's halt: stop the drive, and go to IDLE from AUTONOMOUS or SHARED when nobody
@@ -459,9 +460,9 @@ private:
   float panel_stick_x_{0.0f};                      ///< Panel stick, guarded by joystick_mutex_.
   float panel_stick_y_{0.0f};
   std::chrono::steady_clock::time_point panel_stick_until_{}; ///< Panel stick lapses here.
-  /// The HMI's stick lapses here: joystick_timeout after its last sample. joystick_mutex_.
+  /// The HMI's stick lapses here: joystick_timeout after its last sample; zero once a lapse
+  /// has been handled, or before the HMI is heard. Guarded by joystick_mutex_.
   std::chrono::steady_clock::time_point hmi_stick_until_{};
-  bool stick_quiet_{false}; ///< No live stick in DRIVE_ENABLED, for the log; state task only.
   std::mutex twist_mutex_; ///< Orders setpoints against leaving autonomy; guards twist_until_.
                            ///< Ordered after arbiter_'s mutex: on_arbiter_halt() takes it.
   std::unique_ptr<mib::ArbitrationServer> arbitration_server_; ///< /base control services.
