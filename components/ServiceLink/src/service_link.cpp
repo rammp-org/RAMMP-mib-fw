@@ -145,7 +145,9 @@ ServiceLink::Transport &ServiceLink::add_transport(std::string name, reply_fn se
       .period_ms = static_cast<uint16_t>(20),
   });
   t->ota = std::make_unique<espp::OtaService>(
-      ota_, espp::OtaService::Config{.send = send, .log_level = espp::Logger::Verbosity::INFO});
+      ota_, espp::OtaService::Config{.send = send,
+                                     .on_update_finished = [this]() { ota_finished_ = true; },
+                                     .log_level = espp::Logger::Verbosity::INFO});
   t->worker = std::make_unique<espp::DispatcherWorker>(espp::DispatcherWorker::Config{
       .send = send,
       .on_overflow = [ota = t->ota.get()]() { ota->on_rx_overflow(); },
@@ -157,14 +159,8 @@ ServiceLink::Transport &ServiceLink::add_transport(std::string name, reply_fn se
   // still owns the session state machine (and restarts after a good FINISH).
   worker.register_module(
       t->ota->module_id(),
-      [this, ota = t->ota.get()](const espp::stream_frame::Frame &f) {
-        if (!f.is_reply() && f.type == 0x01 /* BEGIN */ && config_.before_ota) {
-          logger_.warn("OTA begin: putting the MIB in a safe state");
-          config_.before_ota();
-        }
-        ota->handle(f);
-        if (!f.is_reply() && f.type == 0x04 /* ABORT */ && config_.ota_aborted)
-          config_.ota_aborted();
+      [this, transport = t.get()](const espp::stream_frame::Frame &f) {
+        handle_ota(*transport, f);
       },
       t->ota->module_info());
   const reply_fn reply = send;
@@ -426,6 +422,7 @@ void ServiceLink::tcp_serve() {
       const int fd = ::accept(tcp_listen_fd_, reinterpret_cast<sockaddr *>(&peer), &len);
       if (fd >= 0) {
         tcp_close_client();
+        poll_ota(); // an update the client before this one left unfinished ends here
         int one = 1;
         ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
         ::setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof(one));
@@ -449,6 +446,7 @@ void ServiceLink::tcp_serve() {
       }
     }
   }
+  poll_ota();
   // Queued log frames, sent here so a log line never waits on the socket.
   std::deque<std::vector<uint8_t>> logs;
   {
@@ -518,6 +516,62 @@ void ServiceLink::tcp_close_client() {
 }
 
 // ---- OTA ------------------------------------------------------------------------------
+
+void ServiceLink::handle_ota(Transport &transport, const espp::stream_frame::Frame &f) {
+  {
+    std::lock_guard<std::mutex> lock(ota_guard_mutex_);
+    ota_frames_in_hand_++; // poll_ota() keeps off while a frame is handled (a BEGIN erases)
+  }
+  if (!f.is_reply() && f.type == 0x01 /* BEGIN */ && config_.before_ota) {
+    logger_.warn("OTA begin: putting the MIB in a safe state");
+    config_.before_ota();
+    std::lock_guard<std::mutex> lock(ota_guard_mutex_);
+    ota_made_safe_ = true;
+  }
+  transport.ota->handle(f);
+  ota_last_frame_us_ = esp_timer_get_time();
+  {
+    std::lock_guard<std::mutex> lock(ota_guard_mutex_);
+    ota_frames_in_hand_--;
+  }
+  end_ota_if_over(); // an ABORT, or a BEGIN, DATA or FINISH the MIB refused
+}
+
+void ServiceLink::end_ota_if_over() {
+  std::lock_guard<std::mutex> lock(ota_guard_mutex_);
+  if (!ota_made_safe_ || ota_frames_in_hand_ > 0 || ota_finished_)
+    return;
+  for (const auto &t : transports_) {
+    if (t->ota->owns_session())
+      return;
+  }
+  ota_made_safe_ = false;
+  if (config_.ota_aborted)
+    config_.ota_aborted();
+}
+
+// Ends a session whose host has gone: the TCP client closed or was replaced, or no OTA frame
+// came on any transport for kStallUs. Until then the session would keep the engine busy (the
+// next BEGIN is refused) and the application in its safe state. Runs on the TCP task.
+void ServiceLink::poll_ota() {
+  constexpr int64_t kStallUs = 15 * 1000 * 1000;
+  {
+    std::lock_guard<std::mutex> lock(ota_guard_mutex_);
+    if (!ota_made_safe_ || ota_frames_in_hand_ > 0)
+      return;
+  }
+  const bool stalled = esp_timer_get_time() - ota_last_frame_us_ > kStallUs;
+  const auto *tcp = tcp_transport_.load();
+  for (const auto &t : transports_) {
+    const bool host_gone = t.get() == tcp && tcp_client_fd_ < 0;
+    if ((host_gone || stalled) && t->ota->owns_session()) {
+      logger_.warn("OTA on {}: {}; the update is aborted", t->name,
+                   host_gone ? "the host disconnected" : "no frame for 15 s");
+      t->ota->on_rx_overflow(); // the service's own abort: ends the session, replies ERROR
+    }
+  }
+  end_ota_if_over();
+}
 
 void ServiceLink::confirm_image_after(std::chrono::seconds delay) {
   if (!ota_.is_pending_verify())
