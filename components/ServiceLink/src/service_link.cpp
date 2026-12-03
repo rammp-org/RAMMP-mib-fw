@@ -1,5 +1,6 @@
 #include "service_link.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <fcntl.h>
@@ -58,6 +59,9 @@ const char *reset_reason_name(esp_reset_reason_t reason) {
 constexpr char kVfsPath[] = "/dev/mibcon";
 std::function<void(std::span<const uint8_t>)> s_log_tee;
 int s_uart_fd = -1;
+std::atomic<bool> s_uart_has_ring{false};   ///< start_uart() installed the driver's TX ring.
+std::atomic<uint32_t> s_console_dropped{0}; ///< Bytes not yet reported on the console.
+std::atomic<uint32_t> s_console_dropped_total{0};
 
 int vfs_open(const char *, int, int) { return 0; }
 int vfs_close(int) { return 0; }
@@ -68,8 +72,51 @@ int vfs_fstat(int, struct stat *st) {
 }
 ssize_t vfs_write(int, const void *data, size_t size) {
   static thread_local bool in_write = false;
-  if (s_uart_fd >= 0)
-    ::write(s_uart_fd, data, size);
+  if (s_uart_has_ring.load()) {
+    // Never wait for the console. The UART's own write() hands the driver one character at a
+    // time, each a 32-byte item in its 4 KB ring: the ring holds about 128 characters, and a
+    // line written while it is full waits for its whole time on the wire (10 ms for 120
+    // characters at 115200 baud), with whatever mutex the task logging holds (an RTPS send
+    // that failed logs under three). Here a line goes to the driver in whole pieces, so the
+    // ring holds about 4 KB of text, and one that does not fit is dropped from the console
+    // and counted. The TCP and USB copies below do not depend on it.
+    const auto port = static_cast<uart_port_t>(kConsoleUart);
+    const auto *text = static_cast<const char *>(data);
+    // The pieces: the text between newlines, and "\r\n" for each newline, as the UART's
+    // write() sends it. Each piece costs up to kItemOverhead bytes of ring beside its own.
+    constexpr size_t kItemOverhead = 32;
+    size_t pieces = 0;
+    for (size_t i = 0, start = 0; i <= size; i++) {
+      if (i == size || text[i] == '\n') {
+        pieces += (i > start ? 1 : 0) + (i < size ? 1 : 0);
+        start = i + 1;
+      }
+    }
+    size_t room = 0;
+    if (uart_get_tx_buffer_free_size(port, &room) != ESP_OK ||
+        room < size + pieces * (kItemOverhead + 1)) {
+      s_console_dropped += size;
+      s_console_dropped_total += size;
+    } else {
+      if (const uint32_t dropped = s_console_dropped.exchange(0)) {
+        char note[48];
+        const int n = std::snprintf(note, sizeof(note), "[console: %u bytes dropped]\r\n",
+                                    static_cast<unsigned>(dropped));
+        uart_write_bytes(port, note, static_cast<size_t>(n));
+      }
+      for (size_t i = 0, start = 0; i <= size; i++) {
+        if (i == size || text[i] == '\n') {
+          if (i > start)
+            uart_write_bytes(port, text + start, i - start);
+          if (i < size)
+            uart_write_bytes(port, "\r\n", 2);
+          start = i + 1;
+        }
+      }
+    }
+  } else if (s_uart_fd >= 0) {
+    ::write(s_uart_fd, data, size); // no driver ring: the UART's own, blocking write
+  }
   if (in_write || !s_log_tee)
     return static_cast<ssize_t>(size);
   in_write = true;
@@ -145,7 +192,9 @@ ServiceLink::Transport &ServiceLink::add_transport(std::string name, reply_fn se
       .period_ms = static_cast<uint16_t>(20),
   });
   t->ota = std::make_unique<espp::OtaService>(
-      ota_, espp::OtaService::Config{.send = send, .log_level = espp::Logger::Verbosity::INFO});
+      ota_, espp::OtaService::Config{.send = send,
+                                     .on_update_finished = [this]() { ota_finished_ = true; },
+                                     .log_level = espp::Logger::Verbosity::INFO});
   t->worker = std::make_unique<espp::DispatcherWorker>(espp::DispatcherWorker::Config{
       .send = send,
       .on_overflow = [ota = t->ota.get()]() { ota->on_rx_overflow(); },
@@ -157,14 +206,8 @@ ServiceLink::Transport &ServiceLink::add_transport(std::string name, reply_fn se
   // still owns the session state machine (and restarts after a good FINISH).
   worker.register_module(
       t->ota->module_id(),
-      [this, ota = t->ota.get()](const espp::stream_frame::Frame &f) {
-        if (!f.is_reply() && f.type == 0x01 /* BEGIN */ && config_.before_ota) {
-          logger_.warn("OTA begin: putting the MIB in a safe state");
-          config_.before_ota();
-        }
-        ota->handle(f);
-        if (!f.is_reply() && f.type == 0x04 /* ABORT */ && config_.ota_aborted)
-          config_.ota_aborted();
+      [this, transport = t.get()](const espp::stream_frame::Frame &f) {
+        handle_ota(*transport, f);
       },
       t->ota->module_info());
   const reply_fn reply = send;
@@ -292,6 +335,7 @@ bool ServiceLink::start_uart() {
   // Every stdout write now goes through the driver's TX mutex, so a frame written in
   // one uart_write_bytes() call cannot be split by a log line.
   uart_vfs_dev_use_driver(kConsoleUart);
+  s_uart_has_ring = true;
 #if defined(CONFIG_ESP_CONSOLE_UART_BAUDRATE)
   uart_default_baud_ = CONFIG_ESP_CONSOLE_UART_BAUDRATE;
 #endif
@@ -426,6 +470,7 @@ void ServiceLink::tcp_serve() {
       const int fd = ::accept(tcp_listen_fd_, reinterpret_cast<sockaddr *>(&peer), &len);
       if (fd >= 0) {
         tcp_close_client();
+        poll_ota(); // an update the client before this one left unfinished ends here
         int one = 1;
         ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
         ::setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof(one));
@@ -449,6 +494,7 @@ void ServiceLink::tcp_serve() {
       }
     }
   }
+  poll_ota();
   // Queued log frames, sent here so a log line never waits on the socket.
   std::deque<std::vector<uint8_t>> logs;
   {
@@ -518,6 +564,62 @@ void ServiceLink::tcp_close_client() {
 }
 
 // ---- OTA ------------------------------------------------------------------------------
+
+void ServiceLink::handle_ota(Transport &transport, const espp::stream_frame::Frame &f) {
+  {
+    std::lock_guard<std::mutex> lock(ota_guard_mutex_);
+    ota_frames_in_hand_++; // poll_ota() keeps off while a frame is handled (a BEGIN erases)
+  }
+  if (!f.is_reply() && f.type == 0x01 /* BEGIN */ && config_.before_ota) {
+    logger_.warn("OTA begin: putting the MIB in a safe state");
+    config_.before_ota();
+    std::lock_guard<std::mutex> lock(ota_guard_mutex_);
+    ota_made_safe_ = true;
+  }
+  transport.ota->handle(f);
+  ota_last_frame_us_ = esp_timer_get_time();
+  {
+    std::lock_guard<std::mutex> lock(ota_guard_mutex_);
+    ota_frames_in_hand_--;
+  }
+  end_ota_if_over(); // an ABORT, or a BEGIN, DATA or FINISH the MIB refused
+}
+
+void ServiceLink::end_ota_if_over() {
+  std::lock_guard<std::mutex> lock(ota_guard_mutex_);
+  if (!ota_made_safe_ || ota_frames_in_hand_ > 0 || ota_finished_)
+    return;
+  for (const auto &t : transports_) {
+    if (t->ota->owns_session())
+      return;
+  }
+  ota_made_safe_ = false;
+  if (config_.ota_aborted)
+    config_.ota_aborted();
+}
+
+// Ends a session whose host has gone: the TCP client closed or was replaced, or no OTA frame
+// came on any transport for kStallUs. Until then the session would keep the engine busy (the
+// next BEGIN is refused) and the application in its safe state. Runs on the TCP task.
+void ServiceLink::poll_ota() {
+  constexpr int64_t kStallUs = 15 * 1000 * 1000;
+  {
+    std::lock_guard<std::mutex> lock(ota_guard_mutex_);
+    if (!ota_made_safe_ || ota_frames_in_hand_ > 0)
+      return;
+  }
+  const bool stalled = esp_timer_get_time() - ota_last_frame_us_ > kStallUs;
+  const auto *tcp = tcp_transport_.load();
+  for (const auto &t : transports_) {
+    const bool host_gone = t.get() == tcp && tcp_client_fd_ < 0;
+    if ((host_gone || stalled) && t->ota->owns_session()) {
+      logger_.warn("OTA on {}: {}; the update is aborted", t->name,
+                   host_gone ? "the host disconnected" : "no frame for 15 s");
+      t->ota->on_rx_overflow(); // the service's own abort: ends the session, replies ERROR
+    }
+  }
+  end_ota_if_over();
+}
 
 void ServiceLink::confirm_image_after(std::chrono::seconds delay) {
   if (!ota_.is_pending_verify())
@@ -606,12 +708,12 @@ std::string ServiceLink::info_json() {
       "{{\"product\":\"{}\",\"project\":\"{}\",\"version\":\"{}\",\"built\":\"{} {}\","
       "\"idf\":\"{}\",\"reset_reason\":\"{}\",\"uptime_s\":{},\"usb\":{},\"uart\":{},\"tcp\":{},"
       "\"partition\":\"{}\","
-      "\"pending_verify\":{}",
+      "\"pending_verify\":{},\"console_dropped\":{}",
       config_.product, app->project_name, app->version, app->date, app->time, app->idf_ver,
       reset_reason_name(esp_reset_reason()), esp_timer_get_time() / 1000000,
       usb_transport_ ? "true" : "false", uart_transport_ ? "true" : "false",
       tcp_transport_.load() ? "true" : "false", ota_.running_partition_label(),
-      ota_.is_pending_verify() ? "true" : "false");
+      ota_.is_pending_verify() ? "true" : "false", s_console_dropped_total.load());
   if (info_extra_) {
     const auto extra = info_extra_();
     if (!extra.empty())

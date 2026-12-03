@@ -80,7 +80,9 @@ public:
     /// Called (on a service-link worker task) right before an OTA session begins, so the
     /// application can put the plant in a safe state: flash writes stall the cache.
     std::function<void()> before_ota{nullptr};
-    /// Called when an OTA session is aborted (the update will not happen).
+    /// Called once when the update before_ota prepared for will not happen: the host aborted
+    /// it, the MIB refused a BEGIN, DATA or FINISH, the host went away (TCP), or no OTA frame
+    /// came for 15 s. Not called after a good FINISH: the MIB restarts.
     std::function<void()> ota_aborted{nullptr};
     espp::Logger::Verbosity log_level{espp::Logger::Verbosity::INFO};
   };
@@ -132,6 +134,9 @@ private:
   };
 
   Transport &add_transport(std::string name, reply_fn send, reply_fn send_best_effort);
+  void handle_ota(Transport &transport, const espp::stream_frame::Frame &frame);
+  void poll_ota();
+  void end_ota_if_over();
   void handle_system(const espp::stream_frame::Frame &frame, const reply_fn &reply, bool uart);
   std::string info_json();
   void set_uart_baud(uint32_t baud);
@@ -158,6 +163,14 @@ private:
     std::string description;
   };
   std::vector<Module> modules_;
+  // The OTA guard, after the PACE RACER's demo::OtaGuard (atos-drive/main/demo_link.hpp), for
+  // three transports on one engine: before_ota is undone by ota_aborted when no transport
+  // holds a session any more and no update finished.
+  std::mutex ota_guard_mutex_;                ///< Guards the two below.
+  int ota_frames_in_hand_{0};                 ///< OTA frames being handled right now.
+  bool ota_made_safe_{false};                 ///< before_ota ran and ota_aborted has not.
+  std::atomic<bool> ota_finished_{false};     ///< A FINISH succeeded: the MIB is restarting.
+  std::atomic<int64_t> ota_last_frame_us_{0}; ///< When the last OTA frame was handled.
   std::function<std::string()> info_extra_;
   std::function<std::string()> task_report_;
   std::unique_ptr<espp::Task> uart_rx_task_;
