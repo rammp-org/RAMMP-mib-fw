@@ -211,6 +211,10 @@ public:
   /// @brief Read the CAN node's health. Sends nothing on the bus.
   CanHealth can_health();
 
+  /// @brief The lease the DHCP server holds now, read back from it.
+  /// @return Minutes, or -1 if the server is not running or the read failed.
+  int dhcp_lease_minutes() const;
+
   /// @}
 
 private:
@@ -251,8 +255,22 @@ private:
       logger_.info("Ethernet got IP: {}", ethernet_ip_address_);
     };
 
+    if (mib::config::ethernet_dhcp_server) {
+      // espp starts the server inside initialize_ethernet() and its options can only change
+      // while it is stopped; by the first link no client can have reached it yet.
+      config.on_link_up = [this]() {
+        if (!dhcp_server_configured_.exchange(true)) {
+          configure_dhcp_server();
+        }
+      };
+    }
+
     return board_->initialize_ethernet(config);
   }
+
+  /// @brief Restart the DHCP server with MIBconfig.hpp's lease time, and log the lease it holds.
+  /// @details Runs once, on the event-loop task.
+  void configure_dhcp_server();
 
   MIB() : BaseComponent("MIB", espp::Logger::Verbosity::INFO) {}
   espp::Esp32P4Eth *board_{nullptr};
@@ -260,6 +278,7 @@ private:
   std::unique_ptr<espp::Bno055> imu_{nullptr};
   std::unique_ptr<espp::Timer> time_sync_retry_timer_{nullptr};
   std::atomic<bool> time_synced_{false};
+  std::atomic<bool> dhcp_server_configured_{false};
   std::string ethernet_ip_address_;
 
   std::unique_ptr<espp::Twai> twai_;

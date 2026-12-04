@@ -5,9 +5,57 @@
 #include <ctime>
 #include <thread>
 
+#include "esp_netif.h"
 #include "esp_netif_sntp.h"
+#include "sdkconfig.h"
 
 namespace mib::bsp {
+
+namespace {
+
+/// espp::Ethernet's DHCP-server netif key; Esp32P4Eth does not expose its netif.
+constexpr const char *kDhcpServerNetif = "ETH_DHCPS";
+
+/// The lease in the server's units: ESP-IDF multiplies the option by this many seconds.
+constexpr auto kLeaseUnit = std::chrono::seconds{CONFIG_LWIP_DHCPS_LEASE_UNIT};
+constexpr std::uint32_t kLeaseUnits = mib::config::dhcp_lease_time / kLeaseUnit;
+static_assert(kLeaseUnits > 0, "a lease of 0 units makes ESP-IDF fall back to its default");
+static_assert(kLeaseUnits * kLeaseUnit == mib::config::dhcp_lease_time,
+              "the DHCP lease must be a whole number of CONFIG_LWIP_DHCPS_LEASE_UNIT");
+
+} // namespace
+
+void MIB::configure_dhcp_server() {
+  esp_netif_t *netif = esp_netif_get_handle_from_ifkey(kDhcpServerNetif);
+  esp_err_t err = netif ? esp_netif_dhcps_stop(netif) : ESP_ERR_NOT_FOUND;
+  if (err == ESP_ERR_ESP_NETIF_DHCP_ALREADY_STOPPED) {
+    err = ESP_OK;
+  }
+  if (err == ESP_OK) {
+    std::uint32_t units = kLeaseUnits;
+    err = esp_netif_dhcps_option(netif, ESP_NETIF_OP_SET, ESP_NETIF_IP_ADDRESS_LEASE_TIME, &units,
+                                 sizeof(units));
+    // Start it again even if the option was refused: the default lease beats no server.
+    const esp_err_t start_err = esp_netif_dhcps_start(netif);
+    err = err != ESP_OK ? err : start_err;
+  }
+  if (err != ESP_OK) {
+    logger_.error("Failed to set the DHCP lease: {}", esp_err_to_name(err));
+  }
+  logger_.info("DHCP server lease: {} min", dhcp_lease_minutes());
+}
+
+int MIB::dhcp_lease_minutes() const {
+  esp_netif_t *netif = esp_netif_get_handle_from_ifkey(kDhcpServerNetif);
+  std::uint32_t units = 0;
+  if (netif == nullptr ||
+      esp_netif_dhcps_option(netif, ESP_NETIF_OP_GET, ESP_NETIF_IP_ADDRESS_LEASE_TIME, &units,
+                             sizeof(units)) != ESP_OK) {
+    return -1;
+  }
+  return static_cast<int>(
+      std::chrono::duration_cast<std::chrono::minutes>(units * kLeaseUnit).count());
+}
 
 bool MIB::init_imu() {
   auto &i2c = board_->internal_i2c();
