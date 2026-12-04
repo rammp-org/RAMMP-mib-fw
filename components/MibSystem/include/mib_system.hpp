@@ -463,9 +463,6 @@ private:
   /// The HMI's stick lapses here: joystick_timeout after its last sample; zero once a lapse
   /// has been handled, or before the HMI is heard. Guarded by joystick_mutex_.
   std::chrono::steady_clock::time_point hmi_stick_until_{};
-  /// TEMPORARY TEST HOOK, to be removed: HMI stick samples are discarded until here (the
-  /// panel's HMI_MUTE). Guarded by joystick_mutex_.
-  std::chrono::steady_clock::time_point hmi_mute_until_{};
   std::mutex twist_mutex_; ///< Orders setpoints against leaving autonomy; guards twist_until_.
                            ///< Ordered after arbiter_'s mutex: on_arbiter_halt() takes it.
   std::unique_ptr<mib::ArbitrationServer> arbitration_server_; ///< /base control services.

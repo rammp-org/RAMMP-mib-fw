@@ -67,10 +67,6 @@
 ///        For a surveyed table of level poses. Carriages must be uncommissioned. STATUS
 ///        seat_elevation_outcome reports moving/arrived/stopped. IDLE with the e-stop clear
 ///        only. Reply OK / ERROR [reason].
-///   0x11 HMI_MUTE       [seconds u8]              TEMPORARY TEST HOOK, to be removed. The
-///        MIB discards the HMI's XYTwist for 1 to 5 s, as if its stick had gone quiet, to
-///        exercise joystick_timeout with the HMI still connected. In DRIVE_ENABLED only.
-///        Reply OK / ERROR [reason].
 ///
 /// MIB -> host
 ///   0x81 OK           [request type u8][value u8]
@@ -98,7 +94,6 @@ inline constexpr uint8_t kLegCalibrate = 0x0D;
 inline constexpr uint8_t kSdoRead = 0x0E;
 inline constexpr uint8_t kScan = 0x0F;
 inline constexpr uint8_t kSeatCounts = 0x10;
-inline constexpr uint8_t kHmiMute = 0x11; // TEMPORARY TEST HOOK, to be removed
 
 inline constexpr uint8_t kOk = 0x81;
 inline constexpr uint8_t kScanReply = 0x8D;

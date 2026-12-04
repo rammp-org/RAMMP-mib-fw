@@ -238,9 +238,6 @@ td .ax-btn { padding: 5px 8px; font-size: 10px; }
         <div class="ax-cap">The same DriveCommand the HMI sends. The pad drives instead of the HMI's stick while you hold it; let go and the MIB brakes to a stop within 300 ms.</div>
         <div class="field"><span class="ax-label">Profile</span><select class="ax-input" id="drProfile"><option value="0">LOW</option><option value="1" selected>NORMAL</option><option value="2">HIGH</option></select><span></span></div>
         <div class="row"><button class="ax-btn primary" id="drEnable" disabled data-fx="sparks">Enable drive</button><button class="ax-btn" id="drDisable" disabled>Disable drive</button></div>
-        <!-- TEMPORARY TEST HOOK, to be removed -->
-        <div class="row" style="margin-top:14px"><button class="ax-btn" id="drHmiMute" disabled>Test: mute HMI stick for 3 s</button></div>
-        <div class="hint">Temporary. Wheels off the ground, drive enabled from the HMI, stick held: the MIB ignores the stick as if the HMI had gone quiet. Expect a stop and IDLE within about 300 ms.</div>
         <div class="row" style="margin-top:14px"><div class="pad" id="pad"><div class="knob" id="knob"></div></div></div>
         <div class="hint" id="padHint">Enable drive, then hold and drag on the pad. Up is forward, right is a right turn.</div>
         <div class="field"><span class="ax-label">Pad gain</span><input class="ax-range" id="padGain" type="range" min="0.1" max="1" step="0.05" value="0.4"><span class="unit" id="padGainV">40 %</span></div>
