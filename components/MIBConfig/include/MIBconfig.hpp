@@ -60,6 +60,11 @@ inline constexpr auto service_override_timeout = std::chrono::milliseconds{300};
 /// @brief External controller TwistSetpoints stop the chair this long after the last admitted one.
 inline constexpr auto twist_setpoint_timeout = std::chrono::milliseconds{300};
 
+/// @brief The chair stops and leaves DRIVE_ENABLED for IDLE this long after the HMI's last
+/// XYTwist, unless the control panel's stick is live. The HMI sends one every 33 ms, so this
+/// is nine in a row lost. Matches the e-stop deadman's timeout (rammp::kEStopPolicy).
+inline constexpr auto joystick_timeout = std::chrono::milliseconds{300};
+
 /// @brief Which external controller may drive the base (docs/arbitration.md). ENFORCED: a
 /// TwistSetpoint drives only with the token its sender was granted through
 /// /base/acquire_control. DISABLED: every setpoint is admitted; ownership is still tracked and
@@ -158,13 +163,13 @@ inline constexpr auto time_sync_retry_interval = std::chrono::seconds{15};
 /// GPIO_NUM_NC: no button wired, so only MibSystem calling latch_.start_clear_attempt() clears it.
 inline constexpr gpio_num_t estop_clear_gpio = GPIO_NUM_NC;
 
-/// @brief Bench testing without the HMI: false.
+/// @brief true on the chair. false only for bench testing without the HMI.
 /// true: the latch watches the HMI as a deadman (estop-core's default): a silent HMI latches
 /// the e-stop, and a clear needs the HMI heard. false: nothing is watched, and the MIB starts
 /// a clear attempt once at boot, so it reaches IDLE on its own. Any node that sends ENGAGED
 /// (an HMI's e-stop button, the control panel's E-STOP) still latches it either way; clear
-/// it from the HMI or the panel's "Hold to clear". Set back to true for the chair.
-inline constexpr bool estop_watch_hmi = false;
+/// it from the HMI or the panel's "Hold to clear".
+inline constexpr bool estop_watch_hmi = true;
 
 /// @brief Differential-drive geometry and motor direction configuration.
 struct DifferentialDriveConfig {

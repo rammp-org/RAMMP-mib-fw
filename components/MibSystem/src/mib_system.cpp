@@ -563,6 +563,7 @@ void MibSystem::handle_joystick_message(const rammp::XYTwist &sample) {
   {
     std::lock_guard<std::mutex> lock(joystick_mutex_);
     latest_joystick_ = sample;
+    hmi_stick_until_ = std::chrono::steady_clock::now() + mib::config::joystick_timeout;
   }
 
   logger_.debug("Joystick x={} y={} twist={} buttons={}", sample.x, sample.y, sample.twist,
@@ -2226,6 +2227,14 @@ void MibSystem::run_state_step() {
       state != SystemState::ERROR) {
     enter_estop();
   }
+  if (state_.load() != SystemState::DRIVE_ENABLED) {
+    // An HMI that went quiet outside DRIVE_ENABLED is not a lapse there: without this, a
+    // drive the control panel enables later would end on the old deadline.
+    std::lock_guard<std::mutex> lock(joystick_mutex_);
+    if (std::chrono::steady_clock::now() >= hmi_stick_until_) {
+      hmi_stick_until_ = {};
+    }
+  }
   switch (state_.load()) {
   case SystemState::INIT:
     logger_.info("System state: INIT - initializing MIB");
@@ -2303,17 +2312,31 @@ void MibSystem::run_state_step() {
     logger_.debug("System state: DRIVE_ENABLED - running drive placeholder");
     // A panel stick that went quiet (tab closed, cable pulled) stops the chair.
     bool lapsed = false;
+    // The HMI's stick went quiet with no panel stick driving in its place. The last target
+    // would otherwise hold for good: an HMI that lost power or its cable sends no zero.
+    bool hmi_lapsed = false;
     {
       std::lock_guard<std::mutex> lock(joystick_mutex_);
-      if (panel_stick_until_.time_since_epoch().count() != 0 &&
-          std::chrono::steady_clock::now() >= panel_stick_until_) {
+      const auto now = std::chrono::steady_clock::now();
+      if (panel_stick_until_.time_since_epoch().count() != 0 && now >= panel_stick_until_) {
         panel_stick_until_ = {};
         lapsed = true;
       }
+      hmi_lapsed = hmi_stick_until_.time_since_epoch().count() != 0 &&
+                   now >= hmi_stick_until_ && now >= panel_stick_until_;
     }
     if (lapsed) {
       drive_controller_.stop();
       logger_.warn("Control panel stick went quiet: stopping");
+    }
+    if (hmi_lapsed) {
+      // Out of DRIVE_ENABLED, as after an e-stop: a stick that comes back deflected must
+      // not drive until the drive is enabled again.
+      drive_controller_.stop();
+      state_.store(SystemState::IDLE);
+      logger_.warn("Joystick went quiet in DRIVE_ENABLED: stopping, back to IDLE (drive must "
+                   "be re-enabled)");
+      break;
     }
     // One wheel can't drive the chair: it drags the other and runs into its own current
     // limit (2026-11-01, Drive R at 30 A in reverse while Drive L sat stale). Stop both
