@@ -132,6 +132,17 @@ inline constexpr std::uint8_t ethernet_netmask[4] = {255, 255, 255, 0};
 /// also have Wi-Fi send their internet traffic here whenever Wi-Fi drops (#73).
 inline constexpr std::uint8_t ethernet_gateway[4] = {0, 0, 0, 0};
 
+/// @brief Lease the MIB's DHCP server gives out: one week, 10080 minutes (ESP-IDF's default: 120).
+/// @details The server's lease table is RAM-only, so after a MIB restart a client that renews
+/// is refused and takes a new address, which strands RTPS locators and the HMI (#75). A client
+/// renews at half its lease, so with a week nobody renews during a session. The BSP converts
+/// this to CONFIG_LWIP_DHCPS_LEASE_UNIT (minutes by default) and reads it back at boot.
+inline constexpr std::chrono::minutes dhcp_lease_time{std::chrono::hours{24 * 7}};
+
+// lwIP sends the lease in seconds as a u32 (unit count times the unit, unchecked).
+static_assert(std::chrono::seconds{dhcp_lease_time}.count() <= UINT32_MAX,
+              "the DHCP lease must fit in a u32 count of seconds");
+
 /// @brief NTP server the MIB syncs its clock to: the ROS host, resolved over mDNS.
 inline constexpr const char *ntp_server = "snorlax.local";
 

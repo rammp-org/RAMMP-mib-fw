@@ -597,6 +597,9 @@ std::string MibSystem::health_json() {
   }
   json += "}}";
 
+  // The lease the DHCP server holds, read back from it (-1 if it is not running).
+  json += fmt::format(",\"dhcps\":{{\"lease_min\":{}}}", mib_.dhcp_lease_minutes());
+
   const auto can = mib_.can_health();
   const char *can_state = "down";
   if (can.up) {
