@@ -139,7 +139,8 @@ MibSystem::MibSystem()
     , latch_({.watched = mib::config::estop_watch_hmi
                              ? std::span<const std::string_view>(estop::kDefaultWatched)
                              : std::span<const std::string_view>(kNoWatchedNodes, 0),
-              .clear_input = {.gpio_num = mib::config::estop_clear_gpio}})
+              .clear_input = {.gpio_num = mib::config::estop_clear_gpio},
+              .policy = mib::config::estop_policy})
     , odometry_({
           .wheel_diameter_m = mib::config::differential_drive.wheel_diameter_m,
           .wheel_separation_m = mib::config::differential_drive.wheel_separation_m,
