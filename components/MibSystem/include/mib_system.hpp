@@ -463,6 +463,15 @@ private:
   /// The HMI's stick lapses here: joystick_timeout after its last sample; zero once a lapse
   /// has been handled, or before the HMI is heard. Guarded by joystick_mutex_.
   std::chrono::steady_clock::time_point hmi_stick_until_{};
+  /// When the HMI's last stick sample was handled, and the late arrival being measured:
+  /// its gap, when it ended, and the samples handled in kHmiGapBurstWindow after it.
+  /// Guarded by joystick_mutex_.
+  std::chrono::steady_clock::time_point hmi_stick_last_{};
+  std::chrono::steady_clock::time_point hmi_gap_end_{};
+  uint32_t hmi_gap_ms_{0};
+  uint32_t hmi_gap_burst_{0};
+  std::atomic<uint32_t> hmi_stick_gaps_{0};       ///< Gaps of kHmiGapLog or more, for health.
+  std::atomic<uint32_t> hmi_stick_gap_max_ms_{0}; ///< The longest of them.
   std::mutex twist_mutex_; ///< Orders setpoints against leaving autonomy; guards twist_until_.
                            ///< Ordered after arbiter_'s mutex: on_arbiter_halt() takes it.
   std::unique_ptr<mib::ArbitrationServer> arbitration_server_; ///< /base control services.
