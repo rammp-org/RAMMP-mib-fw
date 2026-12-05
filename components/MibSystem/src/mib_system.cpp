@@ -72,6 +72,12 @@ rammp::Time ros_time_now() {
           .nanosec = static_cast<uint32_t>(nanoseconds.count())};
 }
 
+/// A gap between two of the HMI's stick samples worth a log line: half the e-stop latch's
+/// 300 ms deadman and well under the stick's own timeout (mib::config::joystick_timeout), so
+/// the near misses show too.
+constexpr auto kHmiGapLog = std::chrono::milliseconds{150};
+/// After such a gap, the samples handled within this long are counted.
+constexpr auto kHmiGapBurstWindow = std::chrono::milliseconds{100};
 /// No watched nodes: estop-core's default watches the HMI as a deadman.
 constexpr std::string_view kNoWatchedNodes[] = {""};
 
@@ -560,10 +566,43 @@ void MibSystem::handle_push_assist_force(const rammp::HandleForce &force) {
 }
 
 void MibSystem::handle_joystick_message(const rammp::XYTwist &sample) {
+  // How late this sample was handled, for the log and the health record. The HMI sends one
+  // every 33 ms and this runs on an RTPS receive worker, as the e-stop latch's reader does:
+  // a gap here is the same silence the latch's deadman times. The samples handled right
+  // after it tell late from lost: more than the stream's own rate means they were waiting.
+  uint32_t report_gap_ms = 0;
+  uint32_t report_burst = 0;
   {
     std::lock_guard<std::mutex> lock(joystick_mutex_);
+    const auto now = std::chrono::steady_clock::now();
     latest_joystick_ = sample;
-    hmi_stick_until_ = std::chrono::steady_clock::now() + mib::config::joystick_timeout;
+    hmi_stick_until_ = now + mib::config::joystick_timeout;
+    if (hmi_gap_ms_ != 0) {
+      if (now - hmi_gap_end_ <= kHmiGapBurstWindow) {
+        hmi_gap_burst_++;
+      } else {
+        report_gap_ms = hmi_gap_ms_;
+        report_burst = hmi_gap_burst_;
+        hmi_gap_ms_ = 0;
+      }
+    }
+    if (hmi_stick_last_.time_since_epoch().count() != 0 && now - hmi_stick_last_ >= kHmiGapLog) {
+      const auto gap_ms = static_cast<uint32_t>(
+          std::chrono::duration_cast<std::chrono::milliseconds>(now - hmi_stick_last_).count());
+      hmi_gap_ms_ = gap_ms;
+      hmi_gap_end_ = now;
+      hmi_gap_burst_ = 0;
+      hmi_stick_gaps_++;
+      if (gap_ms > hmi_stick_gap_max_ms_.load()) {
+        hmi_stick_gap_max_ms_ = gap_ms;
+      }
+    }
+    hmi_stick_last_ = now;
+  }
+  if (report_gap_ms != 0) {
+    logger_.warn("HMI stick: no sample handled for {} ms (one is due every 33 ms), then {} in "
+                 "the next {} ms (about 3 is the stream's rate; more were waiting here)",
+                 report_gap_ms, report_burst, kHmiGapBurstWindow.count());
   }
 
   logger_.debug("Joystick x={} y={} twist={} buttons={}", sample.x, sample.y, sample.twist,

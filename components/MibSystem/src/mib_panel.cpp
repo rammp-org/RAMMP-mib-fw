@@ -597,6 +597,11 @@ std::string MibSystem::health_json() {
   }
   json += "}}";
 
+  // The HMI's stick samples handled 150 ms or more after the one before, and the longest
+  // such gap since boot (handle_joystick_message).
+  json += fmt::format(",\"hmi\":{{\"stick_gaps\":{},\"stick_gap_max_ms\":{}}}",
+                      hmi_stick_gaps_.load(), hmi_stick_gap_max_ms_.load());
+
   // The lease the DHCP server holds, read back from it (-1 if it is not running).
   json += fmt::format(",\"dhcps\":{{\"lease_min\":{}}}", mib_.dhcp_lease_minutes());
 
