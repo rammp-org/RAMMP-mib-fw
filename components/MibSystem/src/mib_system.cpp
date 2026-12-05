@@ -72,9 +72,9 @@ rammp::Time ros_time_now() {
           .nanosec = static_cast<uint32_t>(nanoseconds.count())};
 }
 
-/// A gap between two of the HMI's stick samples worth a log line: half the e-stop latch's
-/// 300 ms deadman and well under the stick's own timeout (mib::config::joystick_timeout), so
-/// the near misses show too.
+/// A gap between two of the HMI's stick samples worth a log line: well under the stick's own
+/// timeout (mib::config::joystick_timeout) and the e-stop latch's deadman
+/// (mib::config::estop_policy), so the near misses show too.
 constexpr auto kHmiGapLog = std::chrono::milliseconds{150};
 /// After such a gap, the samples handled within this long are counted.
 constexpr auto kHmiGapBurstWindow = std::chrono::milliseconds{100};
@@ -145,7 +145,8 @@ MibSystem::MibSystem()
     , latch_({.watched = mib::config::estop_watch_hmi
                              ? std::span<const std::string_view>(estop::kDefaultWatched)
                              : std::span<const std::string_view>(kNoWatchedNodes, 0),
-              .clear_input = {.gpio_num = mib::config::estop_clear_gpio}})
+              .clear_input = {.gpio_num = mib::config::estop_clear_gpio},
+              .policy = mib::config::estop_policy})
     , odometry_({
           .wheel_diameter_m = mib::config::differential_drive.wheel_diameter_m,
           .wheel_separation_m = mib::config::differential_drive.wheel_separation_m,

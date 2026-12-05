@@ -156,8 +156,9 @@ ethernet-capable image goes over USB too (`tools/provision.py` in pace-racer-fw)
 ## Safety
 
 **The e-stop latch watches the HMI as a deadman** (`estop_watch_hmi = true` in
-`MIBconfig.hpp`): an HMI silent for 300 ms latches the e-stop, and the MIB stays in ESTOP
-from boot until an HMI is heard. The panel's E-STOP button and an HMI's e-stop button
+`MIBconfig.hpp`): an HMI silent for 1 s (`estop_policy`) latches the e-stop, and the MIB
+stays in ESTOP from boot until an HMI is heard. A driven chair stops sooner, 700 ms after
+the HMI's last stick sample (`joystick_timeout`). The panel's E-STOP button and an HMI's e-stop button
 latch it too. After a 3 s hold the MIB asks the latch to clear, and keeps asking while a
 switch is held or the HMI is silent; drive then has to be re-enabled. "Hold to clear"
 clears it sooner. For a bench with no HMI, build with `estop_watch_hmi = false`: nothing
