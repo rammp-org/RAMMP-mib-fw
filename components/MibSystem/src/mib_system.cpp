@@ -73,7 +73,8 @@ rammp::Time ros_time_now() {
 }
 
 /// A gap between two of the HMI's stick samples worth a log line: half the e-stop latch's
-/// deadman and the stick's own timeout (both 300 ms), so the near misses show too.
+/// 300 ms deadman and well under the stick's own timeout (mib::config::joystick_timeout), so
+/// the near misses show too.
 constexpr auto kHmiGapLog = std::chrono::milliseconds{150};
 /// After such a gap, the samples handled within this long are counted.
 constexpr auto kHmiGapBurstWindow = std::chrono::milliseconds{100};

@@ -62,8 +62,15 @@ inline constexpr auto twist_setpoint_timeout = std::chrono::milliseconds{300};
 
 /// @brief The chair stops and leaves DRIVE_ENABLED for IDLE this long after the HMI's last
 /// XYTwist, unless the control panel's stick is live. The HMI sends one every 33 ms, so this
-/// is nine in a row lost. Matches the e-stop deadman's timeout (rammp::kEStopPolicy).
-inline constexpr auto joystick_timeout = std::chrono::milliseconds{300};
+/// is 21 in a row not handled. Until then the chair keeps driving on the last stick sample.
+///
+/// 700 ms, not 300: when a ROS 2 participant leaves the chair network the MIB goes up to
+/// about 0.7 s without handling the HMI's samples, with the HMI alive and sending (the MIB's
+/// own count on the chair, 2026-12-05: 76 gaps of 150 ms or more in 51 minutes of arm tests,
+/// the longest 653 ms). At 300 ms those ended drives. The cost is the other case: an HMI that
+/// really has gone (power, cable, crash) drives the chair on its last sample for 700 ms
+/// before the stop begins, where it was 300.
+inline constexpr auto joystick_timeout = std::chrono::milliseconds{700};
 
 /// @brief Which external controller may drive the base (docs/arbitration.md). ENFORCED: a
 /// TwistSetpoint drives only with the token its sender was granted through
