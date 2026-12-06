@@ -64,7 +64,7 @@ inline constexpr auto twist_setpoint_timeout = std::chrono::milliseconds{300};
 /// @brief The chair stops and leaves DRIVE_ENABLED for IDLE this long after the HMI's last
 /// XYTwist, unless the control panel's stick is live. The HMI sends one every 33 ms, so this
 /// is 21 in a row not handled. Until then the chair keeps driving on the last stick sample.
-/// Shorter than the e-stop deadman (estop_policy.timeout, 1 s), so a driven chair stops on a
+/// Shorter than the e-stop deadman (estop_policy.timeout, 3 s), so a driven chair stops on a
 /// silent HMI 700 ms after its last stick sample, before the latch.
 ///
 /// 700 ms, not 300: when a ROS 2 participant leaves the chair network the MIB goes up to
@@ -182,8 +182,10 @@ inline constexpr gpio_num_t estop_clear_gpio = GPIO_NUM_NC;
 /// it from the HMI or the panel's "Hold to clear".
 inline constexpr bool estop_watch_hmi = true;
 
-/// @brief The e-stop latch's timing: the shared rammp::kEStopPolicy, except a 1 s deadman
-/// (timeout) instead of 300 ms. On the chair the MIB's RTPS traffic stalls for 100-708 ms
+/// @brief The e-stop latch's timing: the shared rammp::kEStopPolicy, except a 3 s deadman
+/// (timeout) instead of 300 ms. It was 1 s until 2026-12-06, when the MIB counted a gap of
+/// 1306 ms in the HMI's stick stream and a 1 s deadman latched on it; every "1 s" below
+/// reads 3 s now, and clear_window 4 s. On the chair the MIB's RTPS traffic stalls for 100-708 ms
 /// each time a ROS 2 participant joins or leaves (issue #108), and a 300 ms deadman latched
 /// the e-stop on those stalls during arm tasks. The HMI still sends its heartbeat every
 /// period (100 ms); only how long the latch waits for it changes, so a dead HMI now latches
@@ -193,9 +195,9 @@ inline constexpr bool estop_watch_hmi = true;
 /// stops a driven chair, stays at 300 ms.
 inline constexpr rammp::EStopPolicy estop_policy{
     .period = rammp::kEStopPolicy.period,
-    .timeout = std::chrono::milliseconds{1000},
+    .timeout = std::chrono::milliseconds{3000},
     .deadman = rammp::kEStopPolicy.deadman,
-    .clear_window = std::chrono::milliseconds{2000},
+    .clear_window = std::chrono::milliseconds{4000},
 };
 // The shared spec's rules for kEStopPolicy (messages/estop_message.hpp), kept for this one.
 static_assert(estop_policy.timeout >= 2 * estop_policy.period,
