@@ -20,7 +20,11 @@ dependencies:
   # again and take the newest of each: read the lock's diff before committing it.
   # 1.5.0 reads datagrams into buffers it keeps (no 8 KB allocation per datagram) and has
   # CONFIG_RTPS_RECEIVE_BUFFER_SIZE (sdkconfig.defaults).
-  espp/rtps: '==1.5.0'
+  # 1.5.1 looks for new endpoint matches after a dispose only when the dispose freed a
+  # proxy slot. Before it every dispose walked the whole known-endpoint table, so a ROS
+  # node shutting down (dozens of disposes) held up the stick stream and the e-stop
+  # heartbeat for hundreds of milliseconds.
+  espp/rtps: '==1.5.1'
   espp/cdr: '>=1.3'
   espp/logger: '>=1.3'
   espp/task: '>=1.3'

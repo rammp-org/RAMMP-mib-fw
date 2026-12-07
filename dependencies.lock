@@ -490,7 +490,7 @@ dependencies:
       type: service
     version: 1.5.0
   espp/rtps:
-    component_hash: 957115a27d2ba7538f5203c3999c924c7fb97520e4337746de5b512a45816ab8
+    component_hash: 3db29498bbe261e38f59ab4c875ecdb5f7c74567b97231b924901f5eb89cac78
     dependencies:
     - name: espp/base_component
       registry_url: https://components.espressif.com
@@ -522,7 +522,7 @@ dependencies:
     source:
       registry_url: https://components.espressif.com/
       type: service
-    version: 1.5.0
+    version: 1.5.1
   espp/sdcard:
     component_hash: a9e1051c9cde997399d08107e1090a59753631d85171766589cc3472fff67cff
     dependencies:
@@ -981,6 +981,6 @@ direct_dependencies:
 - idf
 - lvgl/lvgl
 - rammp_rtps_messages
-manifest_hash: c7fdb74d61987b6ecaeb658a5bf5f917df195dde17836eeff46d30bc120ef245
+manifest_hash: 8d2d6f7d8e787d95830566a662aff49c0abb9207acc6e647e8794d915a19211b
 target: esp32p4
 version: 3.0.0
