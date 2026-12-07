@@ -32,12 +32,13 @@ dependencies:
   # Left to itself the component manager settles on LVGL 9.4.0, whose Kconfig rejects
   # CONFIG_LV_MEM_SIZE_KILOBYTES=0 ("LV_MEM_SIZE >= 2kB is required"); 9.6 builds.
   lvgl/lvgl: '>=9.6.0'
-  # The robot-wide e-stop (estop::Latch). v0.3.0 plus one fix, by commit until it is
-  # released: a clear attempt no longer waits for an unwatched node that has gone quiet
-  # (the arm's control panel sends only around its own e-stop, and blocked every clear).
+  # The robot-wide e-stop (estop::Latch). v0.3.0 plus one fix, by its commit on main until
+  # a release carries it: a clear attempt no longer waits for an unwatched node that has
+  # gone quiet (the arm's control panel sends only around its own e-stop, and blocked
+  # every clear).
   estop_core:
     git: https://github.com/rammp-org/rammp-estop-core.git
-    version: 5b3e80b2eac40b2fe3a8092aa10a3f9fb0e7ab76
+    version: 9acd37f1f27354630a1ce88b7064cfbd24590808
   # estop_core fetches the RTPS spec's messages from git; this makes every user of it
   # take the rammp-rtps submodule's copy instead (a managed component would otherwise
   # win over EXTRA_COMPONENT_DIRS).

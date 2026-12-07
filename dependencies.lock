@@ -900,7 +900,7 @@ dependencies:
     - linux
     version: 2.5.2
   estop_core:
-    component_hash: a453fca786042749360c1b32b28178508c838bfd7405f54f6f52449f9149be18
+    component_hash: 461895f1b5dc632f266df91932a8600521c963d5ddfb01aa2dac370780efcd12
     dependencies:
     - name: idf
       version: '>=5.5'
@@ -916,7 +916,7 @@ dependencies:
       git: https://github.com/rammp-org/rammp-estop-core.git
       path: .
       type: git
-    version: 5b3e80b2eac40b2fe3a8092aa10a3f9fb0e7ab76
+    version: 9acd37f1f27354630a1ce88b7064cfbd24590808
   idf:
     source:
       type: idf
@@ -981,6 +981,6 @@ direct_dependencies:
 - idf
 - lvgl/lvgl
 - rammp_rtps_messages
-manifest_hash: 8d2d6f7d8e787d95830566a662aff49c0abb9207acc6e647e8794d915a19211b
+manifest_hash: 27d3c2fa99ec454d69895e5497956448ece3a98f19f0442ac28c0279efaa7682
 target: esp32p4
 version: 3.0.0
