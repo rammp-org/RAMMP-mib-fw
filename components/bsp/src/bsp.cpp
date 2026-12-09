@@ -136,6 +136,13 @@ bool MIB::init_rtps() {
 	rtps_participant_ = std::make_unique<espp::RtpsParticipant>(espp::RtpsParticipant::Config{
 			.interface_address = interface_address,
 			.log_level = espp::Logger::Verbosity::INFO,
+			// Every received datagram (discovery, samples, every subscriber callback) and
+			// every writer's send runs on a receive worker. At espp's two, endpoint discovery
+			// for a ROS 2 node that joins or leaves could hold both, and the HMI's e-stop
+			// heartbeat then waited behind it past the latch's 300 ms deadman. Four, as on
+			// the HMI. Each has an 8 KB stack and its receive buffer
+			// (CONFIG_RTPS_RECEIVE_BUFFER_SIZE).
+			.tasks = {.receive_workers = 4},
 	});
 
 	if (!rtps_participant_->start()) {

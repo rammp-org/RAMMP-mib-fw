@@ -115,7 +115,7 @@ CONFIG_SPIRAM_XIP_FROM_PSRAM=y
 CONFIG_RTPS_SPDP_WRITER_STACKSIZE=8192
 
 # The lease the MIB announces for itself: how long a peer keeps it without hearing an
-# announcement. The MIB announces every 2 s, through the two workers that also run every
+# announcement. The MIB announces every 2 s, through the receive workers that also run every
 # subscriber callback, so at the profile's 5 s two late announcements make every peer drop the
 # MIB and discover it again, endpoints and all. 20 s is ten announcements (Fast DDS's default
 # is 20 s, Cyclone's 10 s). The cost: a MIB that has really gone is kept 15 s longer by a peer
@@ -128,7 +128,7 @@ CONFIG_RTPS_SPDP_DEFAULT_REMOTE_LEASE_DURATION_S=20
 # lwIP reassembles IPv4 fragments on the MIB. The Jetson's Cyclone DDS packs submessages into
 # datagrams of up to 14720 bytes (its default MaxMessageSize), which arrive as fragments and
 # are reassembled, so 8 KB would drop the largest of them, discovery bursts first. The espp
-# nodes send nothing over one frame. Cost: one buffer of this size per receive worker, two,
+# nodes send nothing over one frame. Cost: one buffer of this size per receive worker, four,
 # allocated once, in place of 8 KB allocated and zeroed for every datagram.
 CONFIG_RTPS_RECEIVE_BUFFER_SIZE=14720
 

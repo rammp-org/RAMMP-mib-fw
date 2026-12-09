@@ -490,7 +490,7 @@ dependencies:
       type: service
     version: 1.5.0
   espp/rtps:
-    component_hash: 957115a27d2ba7538f5203c3999c924c7fb97520e4337746de5b512a45816ab8
+    component_hash: 3db29498bbe261e38f59ab4c875ecdb5f7c74567b97231b924901f5eb89cac78
     dependencies:
     - name: espp/base_component
       registry_url: https://components.espressif.com
@@ -522,7 +522,7 @@ dependencies:
     source:
       registry_url: https://components.espressif.com/
       type: service
-    version: 1.5.0
+    version: 1.5.1
   espp/sdcard:
     component_hash: a9e1051c9cde997399d08107e1090a59753631d85171766589cc3472fff67cff
     dependencies:
@@ -900,7 +900,7 @@ dependencies:
     - linux
     version: 2.5.2
   estop_core:
-    component_hash: acbf584e1c7821cfc1d25ae9a54aff3d4f3401ae91d226b70621a033ac318354
+    component_hash: 461895f1b5dc632f266df91932a8600521c963d5ddfb01aa2dac370780efcd12
     dependencies:
     - name: idf
       version: '>=5.5'
@@ -916,7 +916,7 @@ dependencies:
       git: https://github.com/rammp-org/rammp-estop-core.git
       path: .
       type: git
-    version: ddbe0bb7b615640e4dbcfa60154d0ebfb02958a3
+    version: 9acd37f1f27354630a1ce88b7064cfbd24590808
   idf:
     source:
       type: idf
@@ -981,6 +981,6 @@ direct_dependencies:
 - idf
 - lvgl/lvgl
 - rammp_rtps_messages
-manifest_hash: 451f116ded0dc7c2ce57eb639d4dab087fa600dbf0265f0e9e52c1cf2e46f3f8
+manifest_hash: 27d3c2fa99ec454d69895e5497956448ece3a98f19f0442ac28c0279efaa7682
 target: esp32p4
 version: 3.0.0

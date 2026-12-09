@@ -9,6 +9,7 @@
 #include "battery_gauge.hpp"
 #include "driver/gpio.h"
 #include "messages/battery_message.hpp"
+#include "messages/estop_message.hpp"
 #include "seat_geometry.hpp"
 #include "seat_model.hpp"
 #include "wheel_angle_filter.hpp"
@@ -62,8 +63,17 @@ inline constexpr auto twist_setpoint_timeout = std::chrono::milliseconds{300};
 
 /// @brief The chair stops and leaves DRIVE_ENABLED for IDLE this long after the HMI's last
 /// XYTwist, unless the control panel's stick is live. The HMI sends one every 33 ms, so this
-/// is nine in a row lost. Matches the e-stop deadman's timeout (rammp::kEStopPolicy).
-inline constexpr auto joystick_timeout = std::chrono::milliseconds{300};
+/// is 21 in a row not handled. Until then the chair keeps driving on the last stick sample.
+/// Shorter than the e-stop deadman (estop_policy.timeout, 3 s), so a driven chair stops on a
+/// silent HMI 700 ms after its last stick sample, before the latch.
+///
+/// 700 ms, not 300: when a ROS 2 participant leaves the chair network the MIB goes up to
+/// about 0.7 s without handling the HMI's samples, with the HMI alive and sending (the MIB's
+/// own count on the chair, 2026-12-05: 76 gaps of 150 ms or more in 51 minutes of arm tests,
+/// the longest 653 ms). At 300 ms those ended drives. The cost is the other case: an HMI that
+/// really has gone (power, cable, crash) drives the chair on its last sample for 700 ms
+/// before the stop begins, where it was 300.
+inline constexpr auto joystick_timeout = std::chrono::milliseconds{700};
 
 /// @brief Which external controller may drive the base (docs/arbitration.md). ENFORCED: a
 /// TwistSetpoint drives only with the token its sender was granted through
@@ -92,7 +102,8 @@ inline constexpr auto tuning_resend_timeout = std::chrono::milliseconds{2000};
 inline constexpr auto estop_hold_duration = std::chrono::seconds{3};
 
 /// @brief How often that clear is re-requested while the latch refuses it (a switch still
-/// held, or the joystick not heard yet). Matches the latch's clear window.
+/// held, or the joystick not heard yet). An attempt still running (estop_policy.clear_window,
+/// 4 s) is not restarted.
 inline constexpr auto estop_clear_retry = std::chrono::seconds{1};
 
 /// @brief Motor debug list (rammp::Motors) publication period.
@@ -170,6 +181,36 @@ inline constexpr gpio_num_t estop_clear_gpio = GPIO_NUM_NC;
 /// (an HMI's e-stop button, the control panel's E-STOP) still latches it either way; clear
 /// it from the HMI or the panel's "Hold to clear".
 inline constexpr bool estop_watch_hmi = true;
+
+/// @brief The e-stop latch's timing: the shared rammp::kEStopPolicy, except a 3 s deadman
+/// (timeout) instead of 300 ms, and the clear window that goes with it.
+///
+/// The deadman is how long the latch goes without hearing the HMI's heartbeat before it
+/// stops the robot. The HMI still sends one every period (100 ms); only how long the latch
+/// waits changes. On the chair the MIB stops handling the HMI's messages for a second or
+/// more when a ROS 2 participant leaves the network (issue #108): 300 ms latched on those
+/// stalls constantly, and 1 s still did (2026-12-06: two latches while one node took 10 s to
+/// shut down, and a 1306 ms gap in the HMI's stick stream). 3 s is above every stall seen.
+///
+/// The cost: an HMI that has really gone (power, cable, crash) latches the e-stop after up
+/// to 3 s. A chair the stick is driving stops sooner, on joystick_timeout. With the Jetson
+/// driving (AUTONOMOUS) or the chair idle, the e-stop is the only thing that reacts to a
+/// silent HMI, and it now takes 3 s. A press of the HMI's e-stop switch is not delayed.
+///
+/// The same timeout is how fresh the HMI's answer to a clear attempt must be. clear_window
+/// is raised with it, to keep the shared spec's rule that a clear attempt outlasts the
+/// timeout. Only the latch reads this.
+inline constexpr rammp::EStopPolicy estop_policy{
+    .period = rammp::kEStopPolicy.period,
+    .timeout = std::chrono::milliseconds{3000},
+    .deadman = rammp::kEStopPolicy.deadman,
+    .clear_window = std::chrono::milliseconds{4000},
+};
+// The shared spec's rules for kEStopPolicy (messages/estop_message.hpp), kept for this one.
+static_assert(estop_policy.timeout >= 2 * estop_policy.period,
+              "one lost message must not trip the deadman");
+static_assert(estop_policy.clear_window > estop_policy.timeout,
+              "a clear attempt must outlast a round trip and a lost message");
 
 /// @brief Differential-drive geometry and motor direction configuration.
 struct DifferentialDriveConfig {
