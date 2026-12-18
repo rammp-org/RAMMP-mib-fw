@@ -180,7 +180,7 @@ inline constexpr gpio_num_t estop_clear_gpio = GPIO_NUM_NC;
 /// a clear attempt once at boot, so it reaches IDLE on its own. Any node that sends ENGAGED
 /// (an HMI's e-stop button, the control panel's E-STOP) still latches it either way; clear
 /// it from the HMI or the panel's "Hold to clear".
-inline constexpr bool estop_watch_hmi = true;
+inline constexpr bool estop_watch_hmi = false; // BENCH 2026-12-18: no HMI on the chair; restore true before it has one
 
 /// @brief The e-stop latch's timing: the shared rammp::kEStopPolicy, except a 3 s deadman
 /// (timeout) instead of 300 ms, and the clear window that goes with it.
