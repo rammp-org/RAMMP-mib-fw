@@ -234,11 +234,13 @@ inline constexpr DifferentialDriveConfig differential_drive{
 };
 #else
 inline constexpr DifferentialDriveConfig differential_drive{
-    .wheel_diameter_m = 0.355f,
+    // 10 in wheels (2026-12-18): same hub20 motor bonded to a smaller wheel; nominal
+    // diameter, not yet measured under load. Was 0.355 m (14 in).
+    .wheel_diameter_m = 0.254f,
     .wheel_separation_m = 0.6096f,
     .invert_left = false,
     .invert_right = true,
-    .hall_steps_per_rev = 120, // hub20, 20 pole pairs: 3 deg, 9.3 mm at the rim
+    .hall_steps_per_rev = 120, // hub20, 20 pole pairs: 3 deg, 6.6 mm at the rim
 };
 #endif
 
